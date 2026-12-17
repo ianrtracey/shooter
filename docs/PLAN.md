@@ -40,6 +40,10 @@ Sources: [PC Gamer review](https://www.pcgamer.com/games/fps/this-new-fps-is-so-
 - **Health:** low time-to-kill. Most guns kill in 1 to 3 hits. Simple health number, no armor, no regen.
 - **Modes for v1:** Duel (1v1) and Free-for-all. 2v2 later (**Q2**).
 
+Mock of the screen between rounds: who won, the score, and a preview of the next map and its twist.
+
+![Between rounds mock](renders/between-rounds.png)
+
 ## 4. Movement
 
 Movement is a Quake/Source-style kinematic controller (not physics-driven), so it feels crisp and is predictable for netcode.
@@ -90,6 +94,22 @@ Same family as the reference: low-poly geometry, small textures, chunky pixels, 
 
 My recommendation is **D with A and B as the first two moods**, because map variety is the whole point and mood is the cheapest way to make 200 maps feel different.
 
+### Concept renders
+
+These are concept renders, not the game. A small throwaway script (`tools/concept-art`) builds mock arenas from boxes and runs them through the rendering recipe below, so they show the real target look at the real internal resolution (480x270). Characters, weapons, names and the HUD are placeholders to react to.
+
+**A. Sodium Night.** Duel, opponent sliding and firing.
+
+![Sodium Night](renders/mood-sodium-night.png)
+
+**B. Sunbleached Monument.** Free-for-all with a low gravity twist. The teal beam marks the power weapon.
+
+![Sunbleached Monument](renders/mood-sunbleached-monument.png)
+
+**C. Overgrown Infrastructure.** Flooded twist, match point, holding the power weapon.
+
+![Overgrown Infrastructure](renders/mood-overgrown-infrastructure.png)
+
 ### The rendering recipe
 
 1. **Low internal resolution.** Render the 3D scene into an offscreen target around 480x270 or 640x360, then upscale to the screen with nearest-neighbor filtering. This is the single biggest contributor to the lo-fi feel. Configurable per player (**Q7** on how crunchy).
@@ -102,6 +122,14 @@ My recommendation is **D with A and B as the first two moods**, because map vari
 8. **Characters.** Simple low-poly humanoids with blocky proportions, recolorable, plus hats or masks as cosmetic slots. Hitboxes are identical for every character for fairness.
 
 The whole pipeline lives in one package (`packages/render-retro`) so every map and weapon automatically gets the look.
+
+Before and after the retro pass on the same scene. Left is the plain high-resolution render, right is the low-resolution, dithered, color-graded result.
+
+![Pipeline before and after](renders/pipeline-before-after.png)
+
+Placeholder characters and the first three weapons, all built from boxes in code.
+
+![Characters and weapons](renders/characters-and-weapons.png)
 
 ## 7. Levels: hundreds of maps
 
@@ -121,6 +149,10 @@ Pure random noise produces bad arenas, so the plan is a **seeded, rule-based gen
 The seed fully determines the map, so "map #137" is just recipe + seed + twist. We generate thousands, keep the ones that pass validation, and build a **curated list** that grows as we playtest. Players can thumbs-up or thumbs-down a map after each round so bad seeds fall out of rotation. Any seed can be **frozen** into a JSON map file and hand-edited for the extra-special ones. Later, a simple in-browser map editor can load and save those same files.
 
 Both the client and server generate maps from the seed, so only a few bytes cross the network when a round starts.
+
+Six arenas from a mock version of the generator: three recipes, three moods, six seeds. The real generator will have more recipes and kit pieces, but this shows how one seed number becomes a distinct map.
+
+![Generated maps](renders/generated-maps.png)
 
 ## 8. Netcode and how friends connect
 
