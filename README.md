@@ -1,5 +1,68 @@
 # shooter
 
 A fast, browser-based, multiplayer-by-default arena shooter. Open a link, send it to friends, play.
+Working title. The design plan is in [docs/PLAN.md](docs/PLAN.md).
 
-Status: planning. See [docs/PLAN.md](docs/PLAN.md) for the technical and design plan and open questions.
+## Play locally
+
+```
+npm install
+npm run dev        # game server on :8787 + Vite client on :5173
+```
+
+Open http://localhost:5173, press **Create room**, and send the `/r/XXXX` link to a second browser tab.
+One player can warm up alone; a match starts as soon as a second player joins.
+
+Production build (what the deployed server runs):
+
+```
+npm run build && npm start   # serves the client and the WebSocket on $PORT (default 8787)
+```
+
+`npm test` runs the simulation, map generator and server tests.
+
+## Controls
+
+WASD move, Shift sprint, Space jump, C or Ctrl crouch (crouch while running fast to slide, jump out of a slide to keep speed),
+mouse to shoot, right click to zoom (Arc Lance), R reload, E swap for the weapon on the floor, Tab scores, Esc menu and settings.
+
+## How a match works
+
+- 2 to 8 players per room. First to 5 round wins (7 with 3 or more players), then an automatic rematch.
+- Every round is a new generated map (seed 1 to 999) with a mood and sometimes a twist (low gravity, ice floors).
+- Duels start unarmed and scramble for floor weapons; with 3 or more players everyone starts with the Pipsqueak.
+- One power weapon (Arc Lance, marked by a teal beam) spawns per map. Last player standing wins the round.
+
+## Code layout
+
+```
+src/shared/            runs on client and server
+  movement.ts          kinematic controller: run, sprint, crouch, slide, jump
+  combat.ts            weapon timing, spread, hitboxes
+  mapgen.ts            seed -> recipe -> boxes, spawns, weapons -> validation
+  world.ts             box collision and raycasts
+  protocol.ts          network messages
+  content/             everything you add to the game lives here
+    weapons/           one file per gun
+    characters/        one file per character (cosmetic only)
+    recipes/           one file per map style
+    moods/             one file per lighting look
+    twists/            per-map rule changes
+    movement.ts        all movement feel numbers
+src/server/            authoritative server: 60 Hz simulation, 30 Hz snapshots, lag-compensated hitscan, rounds
+src/client/            three.js client: prediction and reconciliation, interpolation, retro render pipeline, HUD
+```
+
+## Adding content
+
+**A new gun:** copy `src/shared/content/weapons/pipsqueak.ts`, change the numbers, sound and model, and add it to
+`weapons/index.ts`. Stats are validated by a schema when the file loads, so a typo fails `npm test` instead of a match.
+The model is drawn with a tiny kit (`profile` for extruded side outlines, `cylinder`, `box`, `ring`) so no 3D files are needed.
+`hooks.onFire` / `hooks.onHit` add custom behavior (the Scattercan uses them for knockback).
+
+**A new map style:** add a recipe in `content/recipes/` that returns a height grid (and optional pillars). The generator adds
+climbing crates, cover, spawns and weapon spots, and rejects layouts where any area is unreachable.
+
+**A new look:** add a mood in `content/moods/` (sky, fog, light and palette). **A new twist:** add an entry in `content/twists/`.
+
+**A new character:** add a file in `content/characters/` using the character kit. Characters share one hitbox, so they are purely cosmetic.

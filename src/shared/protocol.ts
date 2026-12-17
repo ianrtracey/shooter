@@ -35,7 +35,7 @@ export type GameEvent =
   | { e: 'jump'; by: number }
   | { e: 'land'; by: number; v: number };
 
-export interface SelfSnap { ack: number; body: Body; held: Held | null; hp: number; alive: boolean; life: number }
+export interface SelfSnap { ack: number; body: Body; held: Held | null; hp: number; alive: boolean; life: number; spawnYaw: number }
 
 export type ServerMsg =
   | { t: 'welcome'; id: number; room: string; tick: number }

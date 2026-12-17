@@ -81,6 +81,8 @@ export class Game {
   private lastCountdown = -1;
   private spectate = 0;
   private running = true;
+  /** Dev only: pin the camera (used by screenshot scripts). */
+  debugCam: { pos: [number, number, number]; look: [number, number, number] } | null = null;
 
   constructor(private canvas: HTMLCanvasElement, private ws: WebSocket, public room: string) {
     this.retro = new RetroRenderer(canvas);
@@ -160,7 +162,7 @@ export class Game {
     if (you.life !== this.life) {
       // fresh spawn: face the spawn direction and drop stale inputs
       this.life = you.life;
-      this.controls.yaw = this.body.yaw; this.controls.pitch = 0;
+      this.controls.yaw = you.spawnYaw; this.controls.pitch = 0;
       this.pending = [];
       this.prev = { ...this.body };
       this.offset.set(0, 0, 0);
@@ -395,6 +397,7 @@ export class Game {
         this.camera.lookAt(0, 0, 0);
       }
     }
+    if (this.debugCam) { this.camera.position.set(...this.debugCam.pos); this.camera.lookAt(...this.debugCam.look); }
     this.camera.updateMatrixWorld();
 
     this.updateViewmodel(dt, speed);

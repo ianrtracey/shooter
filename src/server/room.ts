@@ -19,7 +19,7 @@ interface Player {
   id: number; ws: WebSocket; name: string; color: number; hat: string;
   body: Body; held: Held | null; hp: number; alive: boolean;
   queue: Input[]; last: Input; ack: number;
-  score: number; kills: number; deaths: number; respawnT: number; lastUse: boolean; life: number;
+  score: number; kills: number; deaths: number; respawnT: number; lastUse: boolean; life: number; spawnYaw: number;
 }
 interface Pickup { id: number; w: string; x: number; y: number; z: number; held: Held | null }
 
@@ -53,11 +53,12 @@ export class Room {
     const p: Player = {
       id, ws, name: (hello.name || 'player').slice(0, 14), color: hello.color >>> 0, hat: String(hello.hat || 'none').slice(0, 16),
       body: newBody(), held: null, hp: MAX_HP, alive: false, queue: [], last: emptyInput(), ack: 0,
-      score: 0, kills: 0, deaths: 0, respawnT: 0, lastUse: false, life: 0,
+      score: 0, kills: 0, deaths: 0, respawnT: 0, lastUse: false, life: 0, spawnYaw: 0,
     };
     this.players.set(id, p);
     send(ws, { t: 'welcome', id, room: this.code, tick: this.tick });
     if (this.phase === 'warmup') this.spawn(p, true);
+    else if (this.phase === 'countdown') this.spawn(p, this.players.size > 2);
     return p;
   }
 
@@ -261,7 +262,7 @@ export class Room {
     const s = index !== undefined ? spawns[index % spawns.length] : this.farthestSpawn(p);
     p.body = newBody(s.x, s.y, s.z, s.yaw);
     p.body.onGround = true;
-    p.hp = MAX_HP; p.alive = true; p.life++;
+    p.hp = MAX_HP; p.alive = true; p.life++; p.spawnYaw = s.yaw;
     p.held = withSidearm ? newHeld(WEAPON_BY_ID[SIDEARM]) : null;
   }
 
@@ -290,7 +291,7 @@ export class Room {
     const ev = this.events;
     this.events = [];
     for (const p of this.players.values()) {
-      send(p.ws, { t: 'snap', tick: this.tick, you: { ack: p.ack, body: p.body, held: p.held, hp: p.hp, alive: p.alive, life: p.life }, players, pickups, match, roster, ev });
+      send(p.ws, { t: 'snap', tick: this.tick, you: { ack: p.ack, body: p.body, held: p.held, hp: p.hp, alive: p.alive, life: p.life, spawnYaw: p.spawnYaw }, players, pickups, match, roster, ev });
     }
   }
 }
