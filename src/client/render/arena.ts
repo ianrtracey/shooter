@@ -58,7 +58,7 @@ export function buildArena(map: GameMap, scene: THREE.Scene): Arena {
   const skyT = new THREE.CanvasTexture(sky); skyT.colorSpace = THREE.SRGBColorSpace;
   scene.background = skyT;
   scene.fog = new THREE.FogExp2(mood.fog, mood.fogDensity);
-  group.add(new THREE.HemisphereLight(mood.ambient[0], 0x30281c, mood.ambient[1]));
+  group.add(new THREE.HemisphereLight(mood.ambient[0], 0x6a5a44, mood.ambient[1]));
   const sun = new THREE.DirectionalLight(mood.sun[0], mood.sun[1]);
   sun.position.set(...mood.sun[2]).normalize().multiplyScalar(60);
   sun.castShadow = true;

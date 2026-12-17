@@ -385,7 +385,7 @@ export class Game {
       const color = power ? 0x35f0e0 : 0xe9b21e;
       const ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.52, 32), resolveMat({ glow: color }));
       ring.rotation.x = -Math.PI / 2; ring.position.y = 0.02; ring.name = 'ring'; g.add(ring);
-      const glowDisc = new THREE.Mesh(new THREE.CircleGeometry(0.6, 32), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.12, depthWrite: false }));
+      const glowDisc = new THREE.Mesh(new THREE.CircleGeometry(0.6, 32), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.1, depthWrite: false, blending: THREE.AdditiveBlending }));
       glowDisc.rotation.x = -Math.PI / 2; glowDisc.position.y = 0.015; g.add(glowDisc);
       if (power) {
         const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 30, 12, 1, true), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.22, depthWrite: false, fog: false, blending: THREE.AdditiveBlending }));
