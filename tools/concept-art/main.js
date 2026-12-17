@@ -4,7 +4,8 @@ import * as THREE from 'three';
 const P = new URLSearchParams(location.search);
 const shot = P.get('shot') || 'night';
 const raw = P.get('raw') === '1';
-const W = raw ? 1440 : 480, H = raw ? 810 : 270;
+const lo = P.get('lo') === '1'; // lo=1: the older, chunkier 480x270 heavy-dither look
+const W = raw ? 1440 : lo ? 480 : 720, H = raw ? 810 : lo ? 270 : 405;
 
 function rng(seed) { let s = seed >>> 0; return () => { s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
@@ -273,13 +274,13 @@ if (shot === 'weapons') {
 }
 
 const rt = new THREE.WebGLRenderTarget(W, H, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: true });
-const post = new THREE.ShaderMaterial({ uniforms: { t: { value: rt.texture }, grade: { value: new THREE.Vector3(...M.grade) }, levels: { value: M.levels }, gam: { value: M.gam || 1 }, raw: { value: raw ? 1 : 0 } },
+const post = new THREE.ShaderMaterial({ uniforms: { t: { value: rt.texture }, grade: { value: new THREE.Vector3(...M.grade) }, levels: { value: lo ? M.levels : M.levels * 4 }, amt: { value: lo ? 1 : 0.5 }, gam: { value: M.gam || 1 }, raw: { value: raw ? 1 : 0 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }',
-  fragmentShader: `uniform sampler2D t; uniform vec3 grade; uniform float levels; uniform float raw; uniform float gam; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D t; uniform vec3 grade; uniform float levels; uniform float raw; uniform float gam; uniform float amt; varying vec2 vUv;
     const float m[16]=float[16](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.);
     void main(){ vec3 c=texture2D(t,vUv).rgb; c=pow(clamp(c,0.,1.),vec3(1./2.2));
-      if(raw<0.5){ c=pow(c,vec3(gam)); c*=grade; c=mix(c,smoothstep(0.,1.,c),0.55); float v=distance(vUv,vec2(.5)); c*=1.-v*v*0.55;
-        ivec2 p=ivec2(gl_FragCoord.xy); float d=m[(p.x&3)+(p.y&3)*4]/16.-0.5; c=floor(c*levels+d+0.5)/levels; }
+      if(raw<0.5){ c=pow(c,vec3(gam)); c*=grade; c=mix(c,smoothstep(0.,1.,c),0.55); float v=distance(vUv,vec2(.5)); c*=1.-v*v*0.4;
+        ivec2 p=ivec2(gl_FragCoord.xy); float d=(m[(p.x&3)+(p.y&3)*4]/16.-0.5)*amt; c=floor(c*levels+d+0.5)/levels; }
       gl_FragColor=vec4(c,1.); }` });
 const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), post), qs = new THREE.Scene(), qc = new THREE.Camera(); qs.add(quad);
 renderer.setRenderTarget(rt); renderer.clear(); renderer.render(scene, camera); renderer.clearDepth(); if (vm.children.length > 2) renderer.render(vm, vmCam);

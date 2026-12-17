@@ -96,7 +96,7 @@ My recommendation is **D with A and B as the first two moods**, because map vari
 
 ### Concept renders
 
-These are concept renders, not the game. A small throwaway script (`tools/concept-art`) builds mock arenas from boxes and runs them through the rendering recipe below, so they show the real target look at the real internal resolution (480x270). Characters, weapons, names and the HUD are placeholders to react to.
+These are concept renders, not the game. A small throwaway script (`tools/concept-art`) builds mock arenas from boxes and runs them through the rendering recipe below, so they show the target look at the default internal resolution (720x405). Characters, weapons, names and the HUD are placeholders to react to.
 
 **A. Sodium Night.** Duel, opponent sliding and firing.
 
@@ -110,11 +110,15 @@ These are concept renders, not the game. A small throwaway script (`tools/concep
 
 ![Overgrown Infrastructure](renders/mood-overgrown-infrastructure.png)
 
+**Pixel size and grain.** Left is the first, chunkier pass (480x270 with heavy dithering). Right is the current default used for every render here: 720x405 with light dithering. Both are settings, so the game can go cleaner still, up to native resolution with no dithering.
+
+![Chunky vs clean](renders/pixel-size-chunky-vs-clean.png)
+
 ### The rendering recipe
 
-1. **Low internal resolution.** Render the 3D scene into an offscreen target around 480x270 or 640x360, then upscale to the screen with nearest-neighbor filtering. This is the single biggest contributor to the lo-fi feel. Configurable per player (**Q7** on how crunchy).
+1. **Low internal resolution.** Render the 3D scene into an offscreen target (720x405 by default, with native resolution as an option), then upscale to the screen with nearest-neighbor filtering. This is the single biggest contributor to the lo-fi feel. Configurable per player (**Q7** on how crunchy).
 2. **Small textures, nearest filtering.** 32x32 to 128x128 textures, no smoothing. Hand-drawn or generated (concrete, tile, metal, painted panels), stored as one texture atlas per material set.
-3. **Color quantization and dithering.** A post pass reduces color depth and adds an ordered (Bayer) dither. Gives the "retro hardware" grain without looking noisy.
+3. **Color quantization and dithering.** A post pass slightly reduces color depth and adds a light ordered (Bayer) dither. It is kept subtle so the image stays clean, and its strength is a setting that can go to zero.
 4. **Palette LUT per mood.** A post pass maps colors through a 3D lookup table, so one map can look like a foggy sodium-lit night and the next a bleached afternoon with the same geometry.
 5. **Distance fog and simple lighting.** Exponential fog that fades to the mood color, one strong directional light, baked vertex ambient occlusion from the generator, and optionally a few point lights with hard falloff. No realtime shadows at first, fake blob shadows under players.
 6. **Optional retro wobble.** Subtle vertex snapping (the old-console jitter) as a toggle. Off by default because it can feel nauseating at high speed.
@@ -291,7 +295,7 @@ The goal is to prove the core feel before scaling content.
 - **Q4.** Do you want wallrunning and leaning in v1, or keep it to run, slide, crouch, jump first? I recommend leaving them for later.
 - **Q5.** Server hosting: OK with a small monthly cost for a dedicated server (recommended), or do you want free peer-to-peer where one player hosts? Where are your friends located (one region or spread out)?
 - **Q6.** Art direction: A (Sodium Night), B (Sunbleached Monument), C (Overgrown Infrastructure) or D (mixed moods, my pick)? Any other references you love?
-- **Q7.** How crunchy should the pixels be? Very chunky (around 320 lines tall) or subtle (around 540 lines)?
+- **Q7.** Pixel size and grain: the default is now the cleaner look (405 lines, light dithering) after your feedback that the first renders were too grainy. Is that right, or should it go cleaner still (native resolution, no dithering)?
 - **Q8.** No accounts at all, or do you eventually want persistent stats and cosmetics?
 - **Q9.** Should characters be purely cosmetic (same stats), or do you want character abilities someday?
 - **Q10.** Do you have a name in mind? Any vibe for the guns (realistic, sci-fi, junk-built, silly)?
