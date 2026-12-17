@@ -2,15 +2,13 @@
 export const settings = {
   sens: Number(localStorage.getItem('sens') ?? 0.0022),
   fov: Number(localStorage.getItem('fov') ?? 90),
-  pixels: (localStorage.getItem('pixels') ?? 'classic') as 'classic' | 'sharp' | 'native',
-  dither: localStorage.getItem('dither') !== '0',
+  quality: (localStorage.getItem('quality') ?? 'high') as 'high' | 'balanced' | 'retro',
   volume: Number(localStorage.getItem('volume') ?? 0.7),
 };
 export function saveSettings() {
   localStorage.setItem('sens', String(settings.sens));
   localStorage.setItem('fov', String(settings.fov));
-  localStorage.setItem('pixels', settings.pixels);
-  localStorage.setItem('dither', settings.dither ? '1' : '0');
+  localStorage.setItem('quality', settings.quality);
   localStorage.setItem('volume', String(settings.volume));
 }
 
@@ -36,6 +34,8 @@ export class Controls {
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     document.addEventListener('mousemove', (e) => {
       if (!this.locked) return;
+      // ignore the occasional huge spike some browsers emit on lock / focus changes
+      if (Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400) return;
       const s = settings.sens * this.sensScale;
       this.yaw -= e.movementX * s;
       this.pitch = Math.max(-1.5, Math.min(1.5, this.pitch - e.movementY * s));
@@ -49,6 +49,13 @@ export class Controls {
   }
 
   sensScale = 1;
-  lock() { void this.el.requestPointerLock?.(); }
+  lock() {
+    // raw mouse input (no OS acceleration) where supported
+    const el = this.el as HTMLElement & { requestPointerLock(o?: { unadjustedMovement?: boolean }): Promise<void> | void };
+    try {
+      const p = el.requestPointerLock({ unadjustedMovement: true });
+      if (p && 'catch' in p) p.catch(() => el.requestPointerLock());
+    } catch { el.requestPointerLock(); }
+  }
   key(...codes: string[]) { return codes.some((c) => this.keys.has(c)); }
 }

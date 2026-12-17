@@ -8,8 +8,9 @@ const css = (c: number) => `#${(c >>> 0).toString(16).padStart(6, '0')}`;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 export interface HudState {
-  hp: number; alive: boolean; weapon: string; ammo: string; zoom: number;
-  roster: RosterEntry[]; me: number; match: MatchSnap; speed: number; showScores: boolean; nearPickup: boolean;
+  hp: number; alive: boolean; weapon: string; ammo: string; reserve: string; lowAmmo: boolean;
+  aim: number; scoped: boolean; spreadPx: number;
+  roster: RosterEntry[]; me: number; match: MatchSnap; showScores: boolean; nearPickup: boolean;
 }
 
 export class Hud {
@@ -27,7 +28,7 @@ export class Hud {
     $('resume').onclick = () => this.onResume();
     const bind = (id: string, key: keyof typeof settings, parse: (v: string) => unknown) => {
       const el = $<HTMLInputElement | HTMLSelectElement>(id);
-      if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = settings[key] as boolean;
+      if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = settings[key] as unknown as boolean;
       else el.value = String(settings[key]);
       el.onchange = el.oninput = () => {
         (settings as Record<string, unknown>)[key] = el instanceof HTMLInputElement && el.type === 'checkbox' ? el.checked : parse(el.value);
@@ -36,13 +37,21 @@ export class Hud {
     };
     bind('set-sens', 'sens', Number);
     bind('set-fov', 'fov', Number);
-    bind('set-pixels', 'pixels', String);
-    bind('set-dither', 'dither', Boolean);
+    bind('set-quality', 'quality', String);
     bind('set-volume', 'volume', Number);
     this.setMenu(true);
   }
 
   setMenu(open: boolean) { $('menu').hidden = !open; }
+
+  /** Red arc pointing toward an attacker. angle: radians, 0 = in front, positive = to the right. */
+  damageFrom(angle: number) {
+    const el = document.createElement('div');
+    el.className = 'dmg-arc';
+    el.style.transform = `rotate(${angle}rad)`;
+    $('dmg').appendChild(el);
+    setTimeout(() => el.remove(), 1200);
+  }
 
   setMap(title: string, sub: string, twist: string) {
     $('map-name').textContent = title;
@@ -92,9 +101,14 @@ export class Hud {
     $('hp-fill').classList.toggle('low', s.hp <= 40);
     $('hp-num').textContent = String(Math.max(0, s.hp));
     $('ammo').textContent = s.ammo;
+    $('ammo').classList.toggle('low', s.lowAmmo);
+    $('reserve').textContent = s.reserve;
     $('weapon').textContent = s.weapon;
-    $('crosshair').hidden = !s.alive || s.zoom > 0.6;
-    $('scope').hidden = s.zoom <= 0.6;
+    const ch = $('crosshair');
+    ch.hidden = !s.alive || s.scoped;
+    ch.style.opacity = String(1 - s.aim * 0.9);
+    ch.style.setProperty('--gap', `${Math.round(Math.min(60, s.spreadPx))}px`);
+    $('scope').hidden = !s.scoped;
     $('prompt').hidden = !s.nearPickup;
     $('dead').hidden = s.alive || m.phase === 'warmup';
     $('vitals').hidden = !s.alive;

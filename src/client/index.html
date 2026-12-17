@@ -22,6 +22,7 @@
 
   <div id="hud" hidden>
     <div id="crosshair"><i></i><i></i><i></i><i></i><b></b></div>
+    <div id="dmg"></div>
     <div id="scope" hidden></div>
     <div id="hitmarker" hidden></div>
     <div id="map"><div id="map-name"></div><div id="map-sub"></div><div id="map-twist"></div></div>
@@ -29,7 +30,7 @@
     <div id="timer"></div>
     <div id="killfeed"></div>
     <div id="vitals"><div id="hp"><div id="hp-fill"></div></div><span id="hp-num">100</span></div>
-    <div id="gun"><div id="weapon"></div><div id="ammo"></div></div>
+    <div id="gun"><div id="weapon"></div><div><span id="ammo"></span> <span id="reserve"></span></div></div>
     <div id="prompt" hidden>E &nbsp;SWAP WEAPON</div>
     <div id="center" hidden><div id="center-big"></div><div id="center-small"></div></div>
     <div id="kill-banner" hidden></div>
@@ -41,8 +42,7 @@
       <div class="row">INVITE <span id="menu-link"></span> <button id="menu-copy">COPY LINK</button></div>
       <label>MOUSE SENSITIVITY <input id="set-sens" type="range" min="0.0005" max="0.006" step="0.0001" /></label>
       <label>FIELD OF VIEW <input id="set-fov" type="range" min="70" max="110" step="1" /></label>
-      <label>PIXELS <select id="set-pixels"><option value="classic">Classic (405 lines)</option><option value="sharp">Sharp (720 lines)</option><option value="native">Native</option></select></label>
-      <label>DITHER <input id="set-dither" type="checkbox" /></label>
+      <label>GRAPHICS <select id="set-quality"><option value="high">High (sharp, antialiased)</option><option value="balanced">Balanced (faster)</option><option value="retro">Retro (pixel look)</option></select></label>
       <label>VOLUME <input id="set-volume" type="range" min="0" max="1" step="0.05" /></label>
     </section>
   </div>

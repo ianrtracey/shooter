@@ -9,10 +9,10 @@ export default defineWeapon({
   fire: { mode: 'semi', rpm: 100, pellets: 9, spread: 6 },
   damage: { base: 16, headMult: 1.25, falloff: [6, 18] },
   ammo: { mag: 2, reserve: 10, reload: 1.4 },
-  handling: { moveSpeedMult: 0.97, recoil: 9 },
+  handling: { moveSpeedMult: 0.97, recoil: 5.5, recoilYaw: 1, adsSpread: 0.6, adsZoom: 1.15, equip: 0.45 },
   spawn: { weight: 1, rarity: 'common' },
-  sfx: { fire: [0.6, 140, 0.002, 0.04, 0.28, 0.9, -6] },
-  view: { pos: [0.15, -0.17, -0.42], tip: 0.53, twoHanded: true },
+  sfx: { volume: 1.25, thump: 62, crack: 2300, decay: 0.42, tail: 0.6, mech: 0.35 },
+  view: { pos: [0.15, -0.17, -0.42], ads: [0, -0.082, -0.3], tip: 0.53, twoHanded: true },
   hooks: {
     onHit(ctx, _shooter, target, dir) { ctx.knockback(target, dir, 1.2); },
     onFire(ctx, dir) { ctx.selfKnockback({ x: -dir.x, y: -dir.y, z: -dir.z }, 2.5); },

@@ -3,7 +3,7 @@ import type { WebSocket } from 'ws';
 import { World } from '../shared/world';
 import { generateMap, type GameMap } from '../shared/mapgen';
 import { stepBody, bodyHeight, eyeHeight } from '../shared/movement';
-import { newHeld, stepWeapon, shotDirs, falloff, rayPlayer } from '../shared/combat';
+import { newHeld, stepWeapon, shotDirs, falloff, rayPlayer, moveParams, spreadMult } from '../shared/combat';
 import { WEAPON_BY_ID, SIDEARM } from '../shared/content/weapons';
 import { TWIST_BY_ID } from '../shared/content/twists';
 import { rng, dirFromAngles, type Vec3 } from '../shared/math';
@@ -92,9 +92,7 @@ export class Room {
         if (!p.alive) continue;
         const inp = frozen ? { ...raw, mx: 0, mz: 0, jump: false, fire: false, use: false } : raw;
         const def = p.held ? WEAPON_BY_ID[p.held.id] : null;
-        const mult = def ? def.handling.moveSpeedMult : 1;
-        const params = mult === 1 ? this.params : { ...this.params, speedMult: this.params.speedMult * mult };
-        const mev = stepBody(p.body, inp, this.world, params, DT);
+        const mev = stepBody(p.body, inp, this.world, moveParams(this.params, def, inp), DT);
         if (mev.jumped) this.events.push({ e: 'jump', by: p.id });
         if (mev.landed) this.events.push({ e: 'land', by: p.id, v: Math.round(mev.landed) });
         if (p.held && def) {
@@ -112,7 +110,7 @@ export class Room {
   private fire(p: Player, inp: Input, def: (typeof WEAPON_BY_ID)[string]) {
     const eye = { x: p.body.x, y: p.body.y + eyeHeight(p.body), z: p.body.z };
     const r = rng(this.tick * 977 + p.id * 131 + inp.seq);
-    const dirs = shotDirs(def, inp.yaw, inp.pitch, r);
+    const dirs = shotDirs(def, inp.yaw, inp.pitch, r, spreadMult(def, inp, p.body.onGround));
     const rewound = this.rewind(inp.view);
     const ends: [number, number, number][] = [];
     const dmgBy = new Map<number, { dmg: number; head: boolean; dir: Vec3 }>();
@@ -181,6 +179,7 @@ export class Room {
     this.pickups.splice(this.pickups.indexOf(best), 1);
     if (p.held) this.drop(p);
     p.held = best.held ?? newHeld(WEAPON_BY_ID[best.w]);
+    p.held.cooldown = Math.max(p.held.cooldown, WEAPON_BY_ID[best.w].handling.equip);
     this.events.push({ e: 'pickup', by: p.id, w: best.w });
   }
 

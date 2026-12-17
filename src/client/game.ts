@@ -1,19 +1,20 @@
 /**
  * Client game: local prediction of your own player, interpolation of everyone
- * else, rendering through the retro pipeline, HUD and effects.
+ * else, rendering, weapon feel (recoil, aim down sights, effects) and HUD.
  */
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { World } from '../shared/world';
 import { generateMap, type GameMap } from '../shared/mapgen';
 import { stepBody, eyeHeight } from '../shared/movement';
-import { stepWeapon, rayPlayer } from '../shared/combat';
+import { stepWeapon, rayPlayer, moveParams, spreadMult } from '../shared/combat';
 import { WEAPON_BY_ID } from '../shared/content/weapons';
 import { CHARACTERS } from '../shared/content/characters';
 import { TWIST_BY_ID } from '../shared/content/twists';
 import { RECIPE_BY_ID } from '../shared/content/recipes';
 import { MOOD_BY_ID } from '../shared/content/moods';
 import { MOVE } from '../shared/content/movement';
-import { dirFromAngles, lerp, lerpAngle, type Vec3 } from '../shared/math';
+import { dirFromAngles, lerp, lerpAngle } from '../shared/math';
 import { DT, MAX_HP, defaultParams, emptyInput, newBody, type Body, type Held, type Input, type SimParams } from '../shared/types';
 import type { GameEvent, MatchSnap, PlayerSnap, RosterEntry, ServerMsg } from '../shared/protocol';
 import type { WeaponDef, HookCtx } from '../shared/content/weapon';
@@ -21,23 +22,29 @@ import { RetroRenderer } from './render/retro';
 import { buildArena, type Arena } from './render/arena';
 import { buildCharacter, buildGun, resolveMat, type CharacterRig } from './render/models';
 import { Controls, settings } from './input';
-import { initAudio, play, SFX } from './audio';
+import { initAudio, play, gunshot } from './audio';
 import { Hud } from './hud';
 
 const INTERP_TICKS = 6; // render other players 100 ms in the past
 const CHARACTER = CHARACTERS[0];
+const STEP_DIST = 2.4; // meters between footsteps at run speed
+const UP = new THREE.Vector3(0, 1, 0);
+const FWD = new THREE.Vector3(0, 0, 1);
 
-interface Remote { rig: CharacterRig; gunId: string | null; gun: THREE.Object3D | null; phase: number; color: number; hat: string; flash: THREE.Mesh }
-interface Fx { obj: THREE.Object3D; life: number; max: number; scene: THREE.Scene }
+interface Remote { rig: CharacterRig; gunId: string | null; gun: THREE.Object3D | null; phase: number; color: number; hat: string; flash: THREE.Object3D; stepAcc: number; lastPos: THREE.Vector3 }
+interface Particle { mesh: THREE.Mesh; vel: THREE.Vector3; life: number; max: number; gravity: number; shrink: boolean }
+interface Streak { mesh: THREE.Mesh; from: THREE.Vector3; dir: THREE.Vector3; dist: number; travelled: number; speed: number; len: number }
 
 export class Game {
   private retro: RetroRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(90, 16 / 9, 0.05, 400);
   private vmScene = new THREE.Scene();
-  private vmCam = new THREE.PerspectiveCamera(58, 16 / 9, 0.01, 10);
+  private vmCam = new THREE.PerspectiveCamera(54, 16 / 9, 0.01, 10);
   private vmLight = new THREE.DirectionalLight(0xffffff, 2);
   private vmHemi = new THREE.HemisphereLight(0xffffff, 0x333333, 1.6);
+  private vmFlashLight = new THREE.PointLight(0xffc870, 0, 2, 2);
+  private worldFlash = new THREE.PointLight(0xffc870, 0, 12, 2);
   private controls: Controls;
   private hud: Hud;
 
@@ -55,7 +62,8 @@ export class Game {
   private hp = MAX_HP;
   private seq = 0;
   private pending: Input[] = [];
-  private offset = new THREE.Vector3();
+  private offset = new THREE.Vector3(); // visual-only correction after reconciliation
+  private stepSmooth = 0; // visual-only smoothing of step-ups
 
   private snaps: { tick: number; players: Map<number, PlayerSnap> }[] = [];
   private clockTick = 0;
@@ -65,15 +73,24 @@ export class Game {
   roster: RosterEntry[] = [];
   match: MatchSnap = { phase: 'warmup', timer: 0, round: 0, seed: 0, target: 5, winner: null };
 
-  private fx: Fx[] = [];
+  // feel state
+  private particles: Particle[] = [];
+  private streaks: Streak[] = [];
   private viewmodel: THREE.Group | null = null;
   private viewGun: string | null = null;
-  private vmFlash: THREE.Mesh;
-  private recoil = 0;
+  private vmFlash: THREE.Group;
+  private equipT = 0;
+  private kick = { back: 0, up: 0, roll: 0, vel: 0 }; // viewmodel recoil spring
+  private shake = new THREE.Vector2(); // small visual camera kick
+  private bloom = 0; // crosshair spread from firing
   private bob = 0;
   private sway = new THREE.Vector2();
+  private swayPos = new THREE.Vector2();
   private landKick = 0;
-  private zoom = 0;
+  private aim = 0; // 0 hip .. 1 aimed
+  private fovKick = 0;
+  private roll = 0;
+  private stepAcc = 0;
   private hurtFlash = 0;
   private acc = 0;
   private last = performance.now();
@@ -81,6 +98,7 @@ export class Game {
   private lastCountdown = -1;
   private spectate = 0;
   private running = true;
+  private lastStrafe = 0;
   /** Dev only: pin the camera (used by screenshot scripts). */
   debugCam: { pos: [number, number, number]; look: [number, number, number] } | null = null;
 
@@ -89,11 +107,14 @@ export class Game {
     this.controls = new Controls(canvas);
     this.hud = new Hud(room);
     this.camera.rotation.order = 'YXZ';
-    this.scene.add(this.camera);
+    this.scene.add(this.camera, this.worldFlash);
+    // viewmodel lighting: mood key light + studio reflections so metal reads as metal
+    const pmrem = new THREE.PMREMGenerator(this.retro.renderer);
+    this.vmScene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.vmScene.environmentIntensity = 0.35;
     this.vmScene.add(this.vmLight, this.vmHemi);
-    this.vmLight.position.set(-1, 1, 1);
-    this.vmFlash = new THREE.Mesh(new THREE.OctahedronGeometry(0.05), new THREE.MeshBasicMaterial({ color: 0xffe27a }));
-    this.vmFlash.scale.set(1, 1, 2);
+    this.vmLight.position.set(-1, 1.2, 1);
+    this.vmFlash = this.makeFlash(0.07);
     this.vmFlash.visible = false;
     this.applySettings();
     window.addEventListener('resize', () => this.resize());
@@ -109,8 +130,9 @@ export class Game {
   stop() { this.running = false; }
 
   applySettings() {
-    this.retro.mode = settings.pixels;
-    this.retro.setDither(settings.dither);
+    const before = this.retro.mode;
+    this.retro.setQuality(settings.quality);
+    if (before !== this.retro.mode && this.map) { const s = this.map.seed; this.map = null; this.loadMap(s); }
     this.resize();
   }
 
@@ -143,29 +165,38 @@ export class Game {
     for (const e of msg.ev) this.onEvent(e);
   }
 
+  /**
+   * Server reconciliation: rewind to the server's state for the last input it
+   * processed, then replay the inputs it has not seen yet. The simulation is
+   * deterministic so this normally lands exactly where we already were; any
+   * difference is folded into a visual offset that decays, so the camera never pops.
+   */
   private reconcile(you: Extract<ServerMsg, { t: 'snap' }>['you']) {
-    const before = this.renderPos(this.acc / DT);
-    const wasAlive = this.alive;
+    const bx = this.body.x, by = this.body.y, bz = this.body.z;
+    const wasHeld = this.held?.id;
     this.body = { ...you.body };
     this.held = you.held ? { ...you.held } : null;
     this.alive = you.alive;
-    if (you.hp < this.hp && you.alive) this.hurtFlash = Math.min(1, this.hurtFlash + (this.hp - you.hp) / 60);
+    if (you.hp < this.hp && you.alive) this.hurtFlash = Math.min(1, this.hurtFlash + (this.hp - you.hp) / 50);
     this.hp = you.hp;
     this.pending = this.pending.filter((i) => i.seq > you.ack);
     for (const inp of this.pending) this.simulate(inp, false);
-    this.prev = { ...this.body };
-    const after = this.renderPos(this.acc / DT);
-    if (wasAlive && this.alive) {
-      this.offset.add(before.sub(after));
-      if (this.offset.length() > 2) this.offset.set(0, 0, 0);
-    } else this.offset.set(0, 0, 0);
     if (you.life !== this.life) {
-      // fresh spawn: face the spawn direction and drop stale inputs
+      // fresh spawn: face the spawn direction, drop stale inputs, no smoothing
       this.life = you.life;
       this.controls.yaw = you.spawnYaw; this.controls.pitch = 0;
       this.pending = [];
       this.prev = { ...this.body };
       this.offset.set(0, 0, 0);
+      this.stepSmooth = 0;
+      return;
+    }
+    if (this.held && this.held.id !== wasHeld) this.equipT = WEAPON_BY_ID[this.held.id]?.handling.equip ?? 0.3;
+    const dx = bx - this.body.x, dy = by - this.body.y, dz = bz - this.body.z;
+    if (dx * dx + dy * dy + dz * dz > 4) { this.offset.set(0, 0, 0); this.prev = { ...this.body }; return; }
+    if (dx || dy || dz) {
+      this.offset.x += dx; this.offset.y += dy; this.offset.z += dz;
+      this.prev.x -= dx; this.prev.y -= dy; this.prev.z -= dz;
     }
   }
 
@@ -178,12 +209,13 @@ export class Game {
     inp.yaw = c.yaw; inp.pitch = c.pitch;
     inp.jump = k('Space');
     inp.crouch = k('KeyC', 'ControlLeft', 'ShiftRight');
-    inp.sprint = k('ShiftLeft');
+    inp.sprint = k('ShiftLeft') && !c.mouse.has(2);
     inp.fire = c.mouse.has(0);
-    inp.alt = c.mouse.has(2);
+    inp.alt = c.mouse.has(2) && !!this.held;
     inp.reload = k('KeyR');
     inp.use = k('KeyE', 'KeyF');
     inp.view = Math.max(0, this.clockTick - INTERP_TICKS);
+    this.lastStrafe = inp.mx;
     return inp;
   }
 
@@ -191,13 +223,21 @@ export class Game {
     if (!this.alive || !this.map) return;
     const inp = this.match.phase === 'countdown' ? { ...raw, mx: 0, mz: 0, jump: false, fire: false, use: false } : raw;
     const def = this.held ? WEAPON_BY_ID[this.held.id] : null;
-    const mult = def ? def.handling.moveSpeedMult : 1;
-    const params = mult === 1 ? this.params : { ...this.params, speedMult: this.params.speedMult * mult };
-    const ev = stepBody(this.body, inp, this.world, params, DT);
+    const wasGround = this.body.onGround, y0 = this.body.y, x0 = this.body.x, z0 = this.body.z;
+    const ev = stepBody(this.body, inp, this.world, moveParams(this.params, def, inp), DT);
     if (live) {
-      if (ev.jumped) play(SFX.jump);
-      if (ev.landed) { play(SFX.land); this.landKick = Math.min(1, ev.landed / 14); }
-      if (ev.slid) play(SFX.slide);
+      if (ev.jumped) play('jump');
+      if (ev.landed) { play('land', 0, 0, ev.landed / 10); this.landKick = Math.min(1, ev.landed / 14); this.stepAcc = 0; }
+      if (ev.slid) play('slide');
+      // smooth small step-ups so the camera glides instead of snapping
+      const dy = this.body.y - y0;
+      if (wasGround && this.body.onGround && dy > 0.02 && dy <= MOVE.stepHeight + 0.01) this.stepSmooth -= dy;
+      // footsteps
+      if (this.body.onGround && this.body.slideT <= 0) {
+        this.stepAcc += Math.hypot(this.body.x - x0, this.body.z - z0);
+        const stride = this.body.crouched ? STEP_DIST * 0.7 : STEP_DIST;
+        if (this.stepAcc > stride) { this.stepAcc = 0; play('step', 0, 0, this.body.crouched ? 0.4 : 1); }
+      }
     }
     if (this.held && def) {
       const before = this.held.reloadT;
@@ -209,62 +249,105 @@ export class Game {
         };
         def.hooks?.onFire?.(self, dirFromAngles(inp.yaw, inp.pitch));
         if (live) this.localFire(def, inp);
-      } else if (live && inp.fire && !this.held.fireHeld && this.held.mag === 0) play(SFX.empty);
-      if (live && before <= 0 && this.held.reloadT > 0) play(SFX.reload);
+      } else if (live && inp.fire && !this.held.fireHeld && this.held.mag === 0 && this.held.reloadT <= 0) play('empty');
+      if (live && before <= 0 && this.held.reloadT > 0) play('reload', 0, 0, def.ammo.reload / 1.4);
     }
   }
 
   private localFire(def: WeaponDef, inp: Input) {
-    play(def.sfx.fire);
-    this.recoil = Math.min(1.5, this.recoil + def.handling.recoil / 6);
+    gunshot(def.sfx);
+    // recoil: aim climbs (the player pulls it back down), plus a short visual kick that recovers on its own
+    const aimed = inp.alt ? 0.7 : 1;
+    const up = (def.handling.recoil * Math.PI / 180) * aimed * (0.85 + Math.random() * 0.3);
+    const side = (def.handling.recoilYaw * Math.PI / 180) * (Math.random() * 2 - 1) * aimed;
+    this.controls.pitch = Math.min(1.5, this.controls.pitch + up * 0.55);
+    this.controls.yaw += side * 0.6;
+    this.shake.x += up * 0.6; this.shake.y += side * 0.5;
+    this.kick.vel += 1;
+    this.kick.roll += (Math.random() - 0.5) * 0.08 * def.handling.recoil;
+    this.bloom = Math.min(1, this.bloom + def.handling.recoil / 6 + 0.1);
     this.vmFlash.visible = true;
-    this.vmFlash.userData.t = 0.05;
-    const eye = { x: this.body.x, y: this.body.y + eyeHeight(this.body), z: this.body.z };
-    const spread = (def.fire.spread * Math.PI) / 180;
+    this.vmFlash.userData.t = 0.045;
+    this.vmFlash.rotation.z = Math.random() * Math.PI;
+    this.vmFlashLight.intensity = 6;
+
+    const eye = new THREE.Vector3(this.body.x, this.body.y + eyeHeight(this.body), this.body.z);
+    const aimDir = dirFromAngles(inp.yaw, inp.pitch);
+    this.worldFlash.position.set(eye.x + aimDir.x * 0.8, eye.y + aimDir.y * 0.8, eye.z + aimDir.z * 0.8);
+    this.worldFlash.intensity = 18;
+    const spread = (def.fire.spread * spreadMult(def, inp, this.body.onGround) * Math.PI) / 180;
+    const right = new THREE.Vector3(Math.cos(inp.yaw), 0, -Math.sin(inp.yaw));
+    const remotes = this.interpolated();
     for (let i = 0; i < def.fire.pellets; i++) {
       const a = Math.random() * Math.PI * 2, m = Math.sqrt(Math.random()) * spread;
       const d = dirFromAngles(inp.yaw + Math.cos(a) * m, inp.pitch + Math.sin(a) * m);
-      let t = this.world.raycast(eye, d, def.fire.range);
-      for (const [id, s] of this.interpolated()) {
+      let t = this.world.raycast(eye, d, def.fire.range), hitPlayer: number | null = null;
+      for (const [id, s] of remotes) {
         if (id === this.id || !s.alive) continue;
         const hit = rayPlayer(eye, d, s.x, s.y, s.z, s.cr ? MOVE.crouchHeight : MOVE.standHeight);
-        if (hit && hit.t < t) t = hit.t;
+        if (hit && hit.t < t) { t = hit.t; hitPlayer = id; }
       }
-      const right = { x: Math.cos(inp.yaw), y: 0, z: -Math.sin(inp.yaw) };
-      const o = { x: eye.x + right.x * 0.18 + d.x * 0.6, y: eye.y - 0.12 + d.y * 0.6, z: eye.z + right.z * 0.18 + d.z * 0.6 };
-      const end = { x: eye.x + d.x * t, y: eye.y + d.y * t, z: eye.z + d.z * t };
-      this.tracer(o, end, def.tracer);
-      if (t < def.fire.range) this.impact(end);
+      const dir = new THREE.Vector3(d.x, d.y, d.z);
+      const muzzle = eye.clone().addScaledVector(right, inp.alt ? 0.02 : 0.14).addScaledVector(UP, inp.alt ? -0.06 : -0.12).addScaledVector(dir, 0.7);
+      const end = eye.clone().addScaledVector(dir, t);
+      this.streak(muzzle, end, def.tracer, i === 0 || def.fire.pellets <= 2 ? 1 : 0.5);
+      if (t < def.fire.range) {
+        if (hitPlayer !== null) this.bloodPuff(end, this.roster.find((r) => r.id === hitPlayer)?.color ?? 0xaa2020);
+        else this.sparks(end, dir.clone().negate(), def.tracer);
+      }
     }
   }
 
   // ------------------------------------------------------------------ events
+  private spatial(id: number) {
+    const s = this.latest(id);
+    if (!s) return { dist: 20, pan: 0 };
+    const dx = s.x - this.camera.position.x, dz = s.z - this.camera.position.z;
+    const dist = Math.hypot(dx, dz);
+    const ry = this.camera.rotation.y;
+    return { dist, pan: dist > 0.1 ? (dx * Math.cos(ry) - dz * Math.sin(ry)) / dist : 0 };
+  }
+
   private onEvent(e: GameEvent) {
     const me = this.id;
-    const dist = (id: number) => {
-      const s = this.latest(id);
-      return s ? Math.hypot(s.x - this.body.x, s.z - this.body.z) : 20;
-    };
     if (e.e === 'shot' && e.by !== me) {
       const def = WEAPON_BY_ID[e.w];
-      play(def?.sfx.fire ?? SFX.hit, dist(e.by));
-      const o = { x: e.o[0], y: e.o[1] - 0.15, z: e.o[2] };
-      for (const end of e.ends) { const p = { x: end[0], y: end[1], z: end[2] }; this.tracer(o, p, def?.tracer ?? 0xfff0a0); this.impact(p); }
+      const sp = this.spatial(e.by);
+      if (def) gunshot(def.sfx, sp.dist, sp.pan);
       const r = this.remotes.get(e.by);
-      if (r) { r.flash.visible = true; r.flash.userData.t = 0.06; }
+      let o = new THREE.Vector3(e.o[0], e.o[1] - 0.15, e.o[2]);
+      if (r?.gun) { r.gun.updateMatrixWorld(true); o = r.gun.localToWorld(new THREE.Vector3(0, 0.05, -(r.gun.userData.tip as number))); }
+      for (const end of e.ends) {
+        const p = new THREE.Vector3(end[0], end[1], end[2]);
+        this.streak(o, p, def?.tracer ?? 0xfff0a0, 0.8);
+        this.sparks(p, o.clone().sub(p).normalize(), def?.tracer ?? 0xfff0a0, 4);
+      }
+      if (r) { r.flash.visible = true; r.flash.userData.t = 0.05; r.flash.rotation.z = Math.random() * 3; }
     } else if (e.e === 'hit') {
-      if (e.by === me) { play(e.head ? SFX.head : SFX.hit); this.hud.hitmarker(e.head); }
-      if (e.to === me) play(SFX.hurt);
+      if (e.by === me) { play(e.head ? 'head' : 'hit'); this.hud.hitmarker(e.head); }
+      if (e.to === me) {
+        play('hurt');
+        const s = this.latest(e.by);
+        if (s) {
+          // angle of the attacker relative to where we look (0 = in front, clockwise positive)
+          const ang = Math.atan2(s.x - this.body.x, s.z - this.body.z);
+          const facing = Math.atan2(-Math.sin(this.controls.yaw), -Math.cos(this.controls.yaw));
+          this.hud.damageFrom(facing - ang);
+        }
+      }
     } else if (e.e === 'kill') {
       const name = (id: number) => this.roster.find((r) => r.id === id)?.name ?? '???';
       const col = (id: number) => this.roster.find((r) => r.id === id)?.color ?? 0xffffff;
       this.hud.killfeed(e.by ? name(e.by) : '', e.by ? col(e.by) : 0, name(e.to), col(e.to), e.w ? WEAPON_BY_ID[e.w]?.name ?? '' : 'fell', e.head);
-      if (e.by === me && e.to !== me) { play(SFX.kill); this.hud.killBanner(name(e.to), e.head); }
-      if (e.to === me) { this.spectate = e.by; }
+      if (e.by === me && e.to !== me) { play('kill'); this.hud.killBanner(name(e.to), e.head); }
+      if (e.to === me) { this.spectate = e.by; play('death'); }
+      const s = this.latest(e.to);
+      if (s && e.to !== me) this.bloodPuff(new THREE.Vector3(s.x, s.y + 1.1, s.z), col(e.to), 26);
     } else if (e.e === 'pickup') {
-      if (e.by === me) play(SFX.pickup);
-      else play(SFX.pickup, dist(e.by));
-    } else if (e.e === 'land' && e.by !== me) play(SFX.land, dist(e.by));
+      if (e.by === me) play('pickup');
+      else { const sp = this.spatial(e.by); play('pickup', sp.dist, sp.pan); }
+    } else if (e.e === 'jump' && e.by !== me) { const sp = this.spatial(e.by); play('jump', sp.dist, sp.pan); }
+    else if (e.e === 'land' && e.by !== me) { const sp = this.spatial(e.by); play('land', sp.dist, sp.pan, e.v / 10); }
   }
 
   // ------------------------------------------------------------------ map
@@ -276,10 +359,11 @@ export class Game {
     TWIST_BY_ID[this.map.twist]?.apply(this.params);
     this.arena = buildArena(this.map, this.scene);
     const mood = this.arena.mood;
-    this.retro.setMood(mood.grade, mood.gamma);
+    this.retro.setMood(mood.grade, mood.exposure);
     this.vmLight.color.setHex(mood.viewLight[0]);
-    this.vmLight.intensity = mood.viewLight[1];
-    this.vmHemi.intensity = mood.id === 'sodium-night' ? 1.1 : 2.2;
+    this.vmLight.intensity = mood.viewLight[1] * 1.2;
+    this.vmHemi.color.setHex(mood.ambient[0]);
+    this.vmHemi.intensity = mood.id === 'sodium-night' ? 1.4 : 1.8;
     for (const g of this.pickups.values()) this.scene.remove(g);
     this.pickups.clear();
     const twist = TWIST_BY_ID[this.map.twist];
@@ -294,13 +378,17 @@ export class Game {
       const def = WEAPON_BY_ID[k.w];
       if (!def) continue;
       const g = new THREE.Group();
-      const gun = buildGun(def); gun.scale.setScalar(1.7); gun.position.y = 0.9; gun.name = 'gun';
+      const gun = buildGun(def); gun.scale.setScalar(1.6); gun.position.y = 0.95; gun.name = 'gun';
+      gun.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
       g.add(gun);
       const power = def.spawn.rarity === 'power';
-      const ring = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.6, 16), resolveMat({ glow: power ? 0x35f0e0 : 0xe9b21e }));
-      ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03; g.add(ring);
+      const color = power ? 0x35f0e0 : 0xe9b21e;
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.52, 32), resolveMat({ glow: color }));
+      ring.rotation.x = -Math.PI / 2; ring.position.y = 0.02; ring.name = 'ring'; g.add(ring);
+      const glowDisc = new THREE.Mesh(new THREE.CircleGeometry(0.6, 32), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.12, depthWrite: false }));
+      glowDisc.rotation.x = -Math.PI / 2; glowDisc.position.y = 0.015; g.add(glowDisc);
       if (power) {
-        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 30, 8, 1, true), new THREE.MeshBasicMaterial({ color: 0x35f0e0, transparent: true, opacity: 0.25, depthWrite: false, fog: false }));
+        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 30, 12, 1, true), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.22, depthWrite: false, fog: false, blending: THREE.AdditiveBlending }));
         beam.position.y = 15; g.add(beam);
       }
       g.position.set(k.x, k.y, k.z);
@@ -331,10 +419,6 @@ export class Game {
     return out;
   }
 
-  private renderPos(alpha: number) {
-    return new THREE.Vector3(lerp(this.prev.x, this.body.x, alpha), lerp(this.prev.y, this.body.y, alpha), lerp(this.prev.z, this.body.z, alpha));
-  }
-
   // ------------------------------------------------------------------ frame
   private frame(now: number) {
     if (!this.running) return;
@@ -359,29 +443,44 @@ export class Game {
 
   private render(dt: number) {
     const alpha = this.acc / DT;
-    this.offset.multiplyScalar(Math.exp(-dt * 12));
+    const decay = (rate: number) => Math.exp(-dt * rate);
+    this.offset.multiplyScalar(decay(14));
+    this.stepSmooth *= decay(16);
     const remotes = this.interpolated();
     this.updateRemotes(remotes, dt);
 
-    // camera
+    // aim down sights
     const def = this.held ? WEAPON_BY_ID[this.held.id] : null;
-    const zoomWanted = this.alive && !!def?.handling.zoomFov && this.controls.mouse.has(2) && (this.held?.reloadT ?? 0) <= 0;
-    this.zoom += ((zoomWanted ? 1 : 0) - this.zoom) * Math.min(1, dt * 14);
-    this.controls.sensScale = zoomWanted ? 0.45 : 1;
+    const aimWanted = this.alive && !!def && this.controls.mouse.has(2) && (this.held?.reloadT ?? 0) <= 0 && this.equipT <= 0;
+    const aimTime = def ? 0.12 + (1 - Math.min(1, def.handling.moveSpeedMult)) * 1.2 + (def.handling.zoomFov ? 0.1 : 0) : 0.1;
+    this.aim = Math.max(0, Math.min(1, this.aim + (aimWanted ? 1 : -1) * dt / aimTime));
+    const aimE = this.aim * this.aim * (3 - 2 * this.aim);
+    const zoomFov = def?.handling.zoomFov ?? settings.fov / (def?.handling.adsZoom ?? 1);
+    this.controls.sensScale = lerp(1, zoomFov / settings.fov, aimE);
+
+    // FOV: smooth kick from speed and slides
     const speed = Math.hypot(this.body.vx, this.body.vz);
     const sliding = this.body.slideT > 0;
-    const fovKick = Math.min(8, Math.max(0, speed - MOVE.runSpeed) * 2.2) + (sliding ? 4 : 0);
-    const baseFov = settings.fov + fovKick;
-    this.camera.fov = lerp(baseFov, def?.handling.zoomFov ?? baseFov, this.zoom);
+    const kickTarget = Math.min(10, Math.max(0, speed - MOVE.runSpeed) * 2.2) + (sliding ? 5 : 0);
+    this.fovKick = lerp(this.fovKick, kickTarget, 1 - decay(6));
+    this.camera.fov = lerp(settings.fov + this.fovKick, zoomFov, aimE);
     this.camera.updateProjectionMatrix();
 
+    // visual recoil recovers on its own
+    this.shake.multiplyScalar(decay(18));
+    this.bloom *= decay(4);
+
     if (this.alive) {
-      const p = this.renderPos(alpha).add(this.offset);
+      const p = new THREE.Vector3(lerp(this.prev.x, this.body.x, alpha), lerp(this.prev.y, this.body.y, alpha), lerp(this.prev.z, this.body.z, alpha)).add(this.offset);
       const eyeTarget = eyeHeight(this.body);
-      this.camera.userData.eye = lerp(this.camera.userData.eye ?? eyeTarget, eyeTarget, Math.min(1, dt * 18));
-      this.landKick = Math.max(0, this.landKick - dt * 4);
-      this.camera.position.set(p.x, p.y + this.camera.userData.eye - this.landKick * 0.15, p.z);
-      this.camera.rotation.set(this.controls.pitch + this.recoil * 0.02, this.controls.yaw, sliding ? 0.06 : 0);
+      this.camera.userData.eye = lerp(this.camera.userData.eye ?? eyeTarget, eyeTarget, 1 - decay(14));
+      this.landKick *= decay(7);
+      const grounded = this.body.onGround && !sliding;
+      const bobY = grounded ? Math.abs(Math.sin(this.bob)) * 0.025 * Math.min(1, speed / 8) * (1 - aimE * 0.8) : 0;
+      this.camera.position.set(p.x, p.y + this.camera.userData.eye + this.stepSmooth - this.landKick * 0.12 + bobY, p.z);
+      const rollTarget = (sliding ? 0.07 : 0) - this.lastStrafe * 0.012 * Math.min(1, speed / 6);
+      this.roll = lerp(this.roll, rollTarget, 1 - decay(8));
+      this.camera.rotation.set(this.controls.pitch + this.shake.x, this.controls.yaw + this.shake.y, this.roll);
     } else {
       // spectate: follow someone alive from behind
       let target = remotes.get(this.spectate);
@@ -389,7 +488,7 @@ export class Game {
       if (target) {
         const back = dirFromAngles(target.yaw, -0.35);
         const want = new THREE.Vector3(target.x - back.x * 4, target.y + 2.6, target.z - back.z * 4);
-        this.camera.position.lerp(want, Math.min(1, dt * 5));
+        this.camera.position.lerp(want, 1 - decay(5));
         this.camera.lookAt(target.x, target.y + 1.3, target.z);
       } else if (this.map) {
         const t = performance.now() / 6000;
@@ -400,72 +499,121 @@ export class Game {
     if (this.debugCam) { this.camera.position.set(...this.debugCam.pos); this.camera.lookAt(...this.debugCam.look); }
     this.camera.updateMatrixWorld();
 
-    this.updateViewmodel(dt, speed);
+    this.updateViewmodel(dt, speed, aimE, def);
     this.updateFx(dt);
+    const t = performance.now();
     for (const g of this.pickups.values()) {
       const gun = g.getObjectByName('gun');
-      if (gun) { gun.rotation.y += dt * 1.4; gun.position.y = 0.9 + Math.sin(performance.now() / 400 + g.id) * 0.08; }
+      if (gun) { gun.rotation.y += dt * 1.2; gun.position.y = 0.95 + Math.sin(t / 450 + g.id) * 0.06; }
+      const ring = g.getObjectByName('ring');
+      if (ring) ring.scale.setScalar(1 + Math.sin(t / 300 + g.id) * 0.06);
     }
 
-    this.hurtFlash = Math.max(0, this.hurtFlash - dt * 1.8);
-    this.retro.setFlash(0.8, 0.05, 0.03, this.hurtFlash * 0.6);
-    this.retro.render(this.scene, this.camera, this.alive && this.zoom < 0.6 ? this.vmScene : undefined, this.vmCam);
-    this.updateHud(def);
+    this.vmFlashLight.intensity *= decay(40);
+    this.worldFlash.intensity *= decay(40);
+    this.hurtFlash = Math.max(0, this.hurtFlash - dt * 1.6);
+    this.retro.setFlash(0.75, 0.04, 0.03, this.hurtFlash * 0.55);
+    const scoped = !!def?.handling.zoomFov && aimE > 0.85;
+    this.retro.render(this.scene, this.camera, this.alive && !scoped ? this.vmScene : undefined, this.vmCam);
+    this.updateHud(def, aimE, scoped, speed);
     this.controls.lookDX = this.controls.lookDY = 0;
   }
 
-  private updateViewmodel(dt: number, speed: number) {
+  private updateViewmodel(dt: number, speed: number, aimE: number, def: WeaponDef | null) {
     const id = this.held?.id ?? null;
     if (id !== this.viewGun) {
       if (this.viewmodel) this.vmScene.remove(this.viewmodel);
       this.viewmodel = null;
       this.viewGun = id;
       if (id) {
-        const def = WEAPON_BY_ID[id];
+        const d = WEAPON_BY_ID[id];
         const holder = new THREE.Group();
-        const gun = buildGun(def);
-        gun.rotation.set(0.03, 0.13, -0.04);
-        holder.add(gun);
-        this.addHands(gun, def);
-        this.vmFlash.position.set(0, 0.045, -def.view.tip - 0.05);
-        gun.add(this.vmFlash);
-        holder.userData.base = def.view.pos;
-        holder.position.set(def.view.pos[0], def.view.pos[1] - 0.3, def.view.pos[2]);
+        const pivot = new THREE.Group(); // recoil pivots around the grip
+        const gun = buildGun(d);
+        pivot.add(gun);
+        holder.add(pivot);
+        this.addHands(gun, d);
+        this.vmFlash.position.set(0, 0.045, -d.view.tip - 0.02);
+        this.vmFlashLight.position.set(0, 0.05, -d.view.tip - 0.1);
+        gun.add(this.vmFlash, this.vmFlashLight);
+        holder.userData.pivot = pivot;
+        holder.userData.equipMax = d.handling.equip;
+        holder.position.set(d.view.pos[0], d.view.pos[1] - 0.3, d.view.pos[2]);
         this.viewmodel = holder;
         this.vmScene.add(holder);
+        this.equipT = Math.max(this.equipT, d.handling.equip);
       }
     }
-    if (!this.viewmodel) return;
-    const [bx, by, bz] = this.viewmodel.userData.base as [number, number, number];
+    if (!this.viewmodel || !def) return;
+    const v = this.viewmodel, pivot = v.userData.pivot as THREE.Group;
+    const decay = (rate: number) => Math.exp(-dt * rate);
+
+    // recoil spring: an impulse that settles quickly
+    const k = this.kick;
+    const aimDamp = 1 - aimE * 0.5;
+    k.back += k.vel * 0.04 * aimDamp; k.up += k.vel * 0.1 * (def.handling.recoil / 4 + 0.4) * aimDamp; k.vel = 0;
+    k.back *= decay(16); k.up *= decay(12); k.roll *= decay(10);
+
+    // bob and sway
     const grounded = this.body.onGround && this.body.slideT <= 0;
-    this.bob += dt * (grounded ? speed * 1.25 : 0);
-    const bobA = grounded ? Math.min(1, speed / 8) : 0;
-    this.sway.x += (-this.controls.lookDX * 0.0006 - this.sway.x) * Math.min(1, dt * 10);
-    this.sway.y += (this.controls.lookDY * 0.0006 - this.sway.y) * Math.min(1, dt * 10);
-    this.recoil = Math.max(0, this.recoil - dt * 6 * (this.recoil + 0.3));
-    const reloadDip = (this.held?.reloadT ?? 0) > 0 ? 0.12 : 0;
+    this.bob += dt * (grounded ? speed * 1.15 : 0);
+    const bobA = grounded ? Math.min(1, speed / 8) * (1 - aimE * 0.85) : 0;
+    this.sway.x = lerp(this.sway.x, -this.controls.lookDX * 0.0005, 1 - decay(12));
+    this.sway.y = lerp(this.sway.y, this.controls.lookDY * 0.0005, 1 - decay(12));
+    this.swayPos.x = lerp(this.swayPos.x, Math.max(-0.04, Math.min(0.04, this.sway.x)), 1 - decay(8));
+    this.swayPos.y = lerp(this.swayPos.y, Math.max(-0.04, Math.min(0.04, this.sway.y)), 1 - decay(8));
+    const swayAmt = 1 - aimE * 0.8;
+
+    // reload and equip
+    const reload = this.held && this.held.reloadT > 0 ? 1 - this.held.reloadT / def.ammo.reload : -1;
+    const reloadCurve = reload >= 0 ? Math.sin(Math.min(1, reload) * Math.PI) : 0;
+    this.equipT = Math.max(0, this.equipT - dt);
+    const eq = v.userData.equipMax ? this.equipT / (v.userData.equipMax as number) : 0;
+    const eqE = eq * eq;
+
+    const hip = def.view.pos, ads = def.view.ads;
     const sliding = this.body.slideT > 0;
-    const v = this.viewmodel;
-    const tx = bx + Math.sin(this.bob) * 0.012 * bobA + this.sway.x;
-    const ty = by + Math.abs(Math.cos(this.bob)) * 0.012 * bobA - reloadDip - this.sway.y - this.landKick * 0.04 + (sliding ? -0.02 : 0);
-    const tz = bz + this.recoil * 0.06;
-    const k = Math.min(1, dt * 16);
-    v.position.set(lerp(v.position.x, tx, k), lerp(v.position.y, ty, k), lerp(v.position.z, tz, k));
-    v.rotation.set(this.recoil * 0.12 + reloadDip * 3, this.sway.x * 2, sliding ? 0.25 : 0);
+    const air = this.body.onGround ? 0 : Math.max(-1, Math.min(1, this.body.vy / 8));
+    const tx = lerp(hip[0], ads[0], aimE) + Math.sin(this.bob) * 0.011 * bobA + this.swayPos.x * swayAmt - this.lastStrafe * 0.006 * (1 - aimE);
+    const ty = lerp(hip[1], ads[1], aimE) - Math.abs(Math.cos(this.bob)) * 0.01 * bobA - this.swayPos.y * swayAmt - this.landKick * 0.035 * (1 - aimE)
+      - air * 0.012 - reloadCurve * 0.09 - eqE * 0.3 + (sliding ? -0.015 : 0);
+    const tz = lerp(hip[2], ads[2], aimE) + k.back;
+    const follow = 1 - decay(22);
+    v.position.set(lerp(v.position.x, tx, follow), lerp(v.position.y, ty, follow), lerp(v.position.z, tz, follow));
+    v.rotation.set(
+      lerp(0.02, 0, aimE) + reloadCurve * 0.5 - eqE * 0.9 + this.swayPos.y * 2 * swayAmt,
+      lerp(0.1, 0, aimE) + this.swayPos.x * 2 * swayAmt,
+      lerp(-0.03, 0, aimE) + (sliding ? 0.22 * (1 - aimE) : 0) - this.lastStrafe * 0.03 * (1 - aimE) + reloadCurve * 0.35 + k.roll,
+    );
+    pivot.rotation.x = k.up;
+
     if (this.vmFlash.visible) {
       this.vmFlash.userData.t -= dt;
-      this.vmFlash.rotation.z = Math.random() * 3;
       if (this.vmFlash.userData.t <= 0) this.vmFlash.visible = false;
     }
   }
 
+  private makeFlash(size: number) {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffd27a).multiplyScalar(3), transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+    const star = new THREE.Shape();
+    for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2, r = i % 2 ? size * 0.35 : size; if (i) star.lineTo(Math.cos(a) * r, Math.sin(a) * r); else star.moveTo(r, 0); }
+    g.add(new THREE.Mesh(new THREE.ShapeGeometry(star), mat));
+    for (const rot of [0, Math.PI / 2]) {
+      const side = new THREE.Mesh(new THREE.PlaneGeometry(size * 0.9, size * 3.2), mat);
+      side.rotation.set(Math.PI / 2, rot, 0); side.position.z = -size * 1.3; g.add(side);
+    }
+    g.add(new THREE.Mesh(new THREE.SphereGeometry(size * 0.3, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffffff).multiplyScalar(4), fog: false })));
+    return g;
+  }
+
   private addHands(gun: THREE.Group, def: WeaponDef) {
-    const skin = resolveMat({ color: 0x1c1f25 }), cuff = resolveMat({ color: this.myColor() });
+    const glove = resolveMat({ color: 0x1c1f25 }), sleeve = new THREE.MeshStandardMaterial({ color: this.myColor(), roughness: 0.8 });
     const hand = (f: number, u: number, x: number, ang: [number, number, number]) => {
       const h = new THREE.Group(); h.position.set(x, u, -f); h.rotation.set(...ang); gun.add(h);
-      const a = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.045, 0.42, 8), cuff); a.position.y = -0.25; h.add(a);
-      const c = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.04, 8), resolveMat({ color: 0xd9d4c4 })); c.position.y = -0.06; h.add(c);
-      const p = new THREE.Mesh(new THREE.SphereGeometry(0.036, 7, 5), skin); p.scale.set(1, 1.15, 0.8); h.add(p);
+      const a = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.046, 0.42, 10), sleeve); a.position.y = -0.25; h.add(a);
+      const c = new THREE.Mesh(new THREE.CylinderGeometry(0.037, 0.037, 0.045, 10), resolveMat({ color: 0xd9d4c4 })); c.position.y = -0.06; h.add(c);
+      const p = new THREE.Mesh(new THREE.SphereGeometry(0.037, 10, 8), glove); p.scale.set(1, 1.15, 0.85); h.add(p);
     };
     hand(-0.022, -0.055, 0.004, [-0.75, 0, -0.25]);
     if (def.view.twoHanded) hand(def.view.support, 0.0, -0.01, [-0.55, 0, 0.75]);
@@ -482,10 +630,10 @@ export class Game {
       if (!r) {
         const color = info?.color ?? 0xffffff, hat = info?.hat ?? 'none';
         const rig = buildCharacter(CHARACTER, color, hat);
-        const flash = new THREE.Mesh(new THREE.OctahedronGeometry(0.18), resolveMat({ glow: 0xffe27a }));
+        const flash = this.makeFlash(0.16);
         flash.visible = false;
         this.scene.add(rig.root);
-        r = { rig, gunId: null, gun: null, phase: 0, color, hat, flash };
+        r = { rig, gunId: null, gun: null, phase: 0, color, hat, flash, stepAcc: 0, lastPos: new THREE.Vector3(s.x, s.y, s.z) };
         this.remotes.set(id, r);
       }
       const { rig } = r;
@@ -496,15 +644,33 @@ export class Game {
       if (r.gunId !== s.w) {
         if (r.gun) rig.gunMount.remove(r.gun);
         r.gun = s.w ? buildGun(WEAPON_BY_ID[s.w]) : null;
-        if (r.gun) { r.gun.scale.setScalar(1.3); rig.gunMount.add(r.gun); r.flash.position.set(0, 0.06, -(r.gun.userData.tip as number) - 0.05); r.gun.add(r.flash); }
+        if (r.gun) {
+          r.gun.scale.setScalar(1.3);
+          r.gun.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
+          rig.gunMount.add(r.gun);
+          r.flash.position.set(0, 0.05, -(r.gun.userData.tip as number) - 0.02);
+          r.gun.add(r.flash);
+        }
         r.gunId = s.w;
+      }
+      // footsteps from movement
+      const moved = Math.hypot(s.x - r.lastPos.x, s.z - r.lastPos.z);
+      r.lastPos.set(s.x, s.y, s.z);
+      if (s.g && !s.sl && moved < 1) {
+        r.stepAcc += moved;
+        if (r.stepAcc > STEP_DIST) {
+          r.stepAcc = 0;
+          const sp = this.spatial(id);
+          play('step', sp.dist, sp.pan, s.cr ? 0.3 : 0.9);
+        }
       }
       // animation
       const speed = Math.hypot(s.vx, s.vz);
       r.phase += dt * speed * 1.6;
       const p = rig.pivots;
       const swing = Math.sin(r.phase) * Math.min(1, speed / 6) * 0.8;
-      p.root.position.set(0, 0, 0); p.root.rotation.set(0, 0, 0);
+      p.root.position.set(0, Math.abs(Math.cos(r.phase)) * 0.04 * Math.min(1, speed / 6), 0);
+      p.root.rotation.set(0, 0, 0);
       p.legL.rotation.set(swing, 0, 0); p.legR.rotation.set(-swing, 0, 0);
       if (!s.g) { p.legL.rotation.x = -0.9; p.legR.rotation.x = 0.3; }
       if (s.cr && !s.sl) { p.root.position.y = -0.45; p.legL.rotation.x = -1.3 + swing * 0.3; p.legR.rotation.x = -1.3 - swing * 0.3; }
@@ -519,65 +685,123 @@ export class Game {
   }
 
   // ------------------------------------------------------------------ effects
-  private tracer(a: Vec3, b: Vec3, color: number) {
-    const av = new THREE.Vector3(a.x, a.y, a.z), bv = new THREE.Vector3(b.x, b.y, b.z);
-    const len = av.distanceTo(bv);
-    if (len < 0.5) return;
-    const m = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.035, len), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, fog: false }));
-    m.position.copy(av).lerp(bv, 0.5);
-    m.lookAt(bv);
-    this.addFx(m, 0.07);
+  private static unitBox = new THREE.BoxGeometry(1, 1, 1);
+
+  /** A bright streak that travels from the muzzle to the hit point. */
+  private streak(from: THREE.Vector3, to: THREE.Vector3, color: number, width: number) {
+    const dir = to.clone().sub(from);
+    const dist = dir.length();
+    if (dist < 0.6) return;
+    dir.normalize();
+    const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(2.5), transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+    const len = Math.min(dist, 3.5);
+    const m = new THREE.Mesh(Game.unitBox, mat);
+    m.scale.set(0.018 * width, 0.018 * width, len);
+    m.quaternion.setFromUnitVectors(FWD, dir);
+    m.position.copy(from).addScaledVector(dir, len / 2);
+    this.scene.add(m);
+    this.streaks.push({ mesh: m, from: from.clone(), dir, dist, travelled: 0, speed: 260, len });
   }
 
-  private impact(p: Vec3) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.12), new THREE.MeshBasicMaterial({ color: 0xfff0c0, transparent: true }));
-    m.position.set(p.x, p.y, p.z);
-    m.rotation.set(Math.random() * 3, Math.random() * 3, 0);
-    this.addFx(m, 0.12);
+  private sparks(p: THREE.Vector3, normal: THREE.Vector3, color: number, count = 8) {
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(i % 3 ? 0xffd08a : color).multiplyScalar(2.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+      const m = new THREE.Mesh(Game.unitBox, mat);
+      m.scale.set(0.022, 0.022, 0.08);
+      m.position.copy(p);
+      const v = normal.clone().multiplyScalar(2 + Math.random() * 4).add(new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.8, Math.random() - 0.5).multiplyScalar(5));
+      m.quaternion.setFromUnitVectors(FWD, v.clone().normalize());
+      this.scene.add(m);
+      this.particles.push({ mesh: m, vel: v, life: 0.18 + Math.random() * 0.15, max: 0.3, gravity: 14, shrink: false });
+    }
+    // dust puff
+    const dust = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), new THREE.MeshBasicMaterial({ color: 0xb8b0a0, transparent: true, opacity: 0.45, depthWrite: false }));
+    dust.position.copy(p).addScaledVector(normal, 0.05);
+    this.scene.add(dust);
+    this.particles.push({ mesh: dust, vel: normal.clone().multiplyScalar(0.6), life: 0.45, max: 0.45, gravity: -0.5, shrink: true });
   }
 
-  private addFx(obj: THREE.Object3D, life: number) { this.scene.add(obj); this.fx.push({ obj, life, max: life, scene: this.scene }); }
+  private bloodPuff(p: THREE.Vector3, color: number, count = 10) {
+    const c = new THREE.Color(color).multiplyScalar(0.8);
+    for (let i = 0; i < count; i++) {
+      const m = new THREE.Mesh(Game.unitBox, new THREE.MeshBasicMaterial({ color: c, transparent: true, depthWrite: false }));
+      const s = 0.04 + Math.random() * 0.06;
+      m.scale.set(s, s, s);
+      m.position.copy(p);
+      const v = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.9, Math.random() - 0.5).multiplyScalar(5);
+      this.scene.add(m);
+      this.particles.push({ mesh: m, vel: v, life: 0.35 + Math.random() * 0.3, max: 0.6, gravity: 12, shrink: true });
+    }
+  }
 
   private updateFx(dt: number) {
-    for (let i = this.fx.length - 1; i >= 0; i--) {
-      const f = this.fx[i];
-      f.life -= dt;
-      const mesh = f.obj as THREE.Mesh;
-      (mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, f.life / f.max);
-      if (f.life <= 0) {
-        f.scene.remove(f.obj); mesh.geometry.dispose(); (mesh.material as THREE.Material).dispose();
-        this.fx.splice(i, 1);
+    for (let i = this.streaks.length - 1; i >= 0; i--) {
+      const s = this.streaks[i];
+      s.travelled += s.speed * dt;
+      const head = Math.min(s.dist, s.travelled + s.len);
+      const tail = Math.min(s.dist, s.travelled);
+      const len = head - tail;
+      if (len <= 0.01) {
+        this.scene.remove(s.mesh); (s.mesh.material as THREE.Material).dispose();
+        this.streaks.splice(i, 1);
+        continue;
+      }
+      s.mesh.scale.z = len;
+      s.mesh.position.copy(s.from).addScaledVector(s.dir, tail + len / 2);
+    }
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life -= dt;
+      p.vel.y -= p.gravity * dt;
+      p.mesh.position.addScaledVector(p.vel, dt);
+      const k = Math.max(0, p.life / p.max);
+      const mat = p.mesh.material as THREE.MeshBasicMaterial;
+      mat.opacity = Math.min(1, k * 1.5) * (p.shrink ? 0.9 : 1);
+      if (p.shrink) p.mesh.scale.multiplyScalar(p.gravity < 0 ? 1 + dt * 4 : 1 - dt * 1.5);
+      if (p.life <= 0) {
+        this.scene.remove(p.mesh); mat.dispose();
+        if (p.mesh.geometry !== Game.unitBox) p.mesh.geometry.dispose();
+        this.particles.splice(i, 1);
       }
     }
   }
 
   // ------------------------------------------------------------------ hud
-  private updateHud(def: WeaponDef | null) {
+  private updateHud(def: WeaponDef | null, aimE: number, scoped: boolean, speed: number) {
     const m = this.match;
     const name = (id: number | null) => this.roster.find((r) => r.id === id)?.name ?? '';
     const col = (id: number | null) => this.roster.find((r) => r.id === id)?.color ?? 0xffffff;
+    // crosshair gap reflects real spread: base spread, movement, air, firing bloom
+    let spread = 0;
+    if (def) {
+      const fake = emptyInput(); fake.alt = aimE > 0.5;
+      spread = def.fire.spread * spreadMult(def, fake, this.body.onGround) + Math.min(1, speed / MOVE.sprintSpeed) * 0.6 + this.bloom * 2.5;
+    }
     this.hud.update({
       hp: this.alive ? this.hp : 0,
       alive: this.alive,
       weapon: def ? def.name.toUpperCase() : 'UNARMED',
-      ammo: this.held ? (this.held.reloadT > 0 ? 'RELOADING' : `${this.held.mag} / ${this.held.reserve}`) : '',
-      zoom: this.zoom,
+      ammo: this.held ? (this.held.reloadT > 0 ? 'RELOADING' : `${this.held.mag}`) : '',
+      reserve: this.held && this.held.reloadT <= 0 ? `/ ${this.held.reserve}` : '',
+      lowAmmo: !!this.held && !!def && this.held.mag <= Math.ceil(def.ammo.mag * 0.25),
+      aim: aimE,
+      scoped,
+      spreadPx: 5 + spread * 9,
       roster: this.roster,
       me: this.id,
       match: m,
-      speed: Math.hypot(this.body.vx, this.body.vz),
       showScores: this.controls.keys.has('Tab') || m.phase === 'roundEnd' || m.phase === 'matchEnd',
       nearPickup: this.alive && !!this.held && this.nearPickup(),
     });
     if (m.phase !== this.lastPhase) {
-      if (m.phase === 'playing' && this.lastPhase === 'countdown') { play(SFX.go); this.hud.center('GO', '', 600); }
+      if (m.phase === 'playing' && this.lastPhase === 'countdown') { play('go'); this.hud.center('GO', '', 600); }
       if (m.phase === 'roundEnd') this.hud.center(m.winner ? `${name(m.winner).toUpperCase()} WINS THE ROUND` : 'DRAW', `round ${m.round}`, 3000, m.winner ? col(m.winner) : undefined);
       if (m.phase === 'matchEnd') this.hud.center(`${name(m.winner).toUpperCase()} WINS THE MATCH`, 'rematch in a few seconds', 6500, col(m.winner));
       this.lastPhase = m.phase;
     }
     if (m.phase === 'countdown') {
       const n = Math.ceil(m.timer);
-      if (n !== this.lastCountdown && n > 0) { this.lastCountdown = n; play(SFX.tick); this.hud.center(String(n), `ROUND ${m.round}  FIRST TO ${m.target}`, 900); }
+      if (n !== this.lastCountdown && n > 0) { this.lastCountdown = n; play('tick'); this.hud.center(String(n), `ROUND ${m.round}  FIRST TO ${m.target}`, 900); }
     } else this.lastCountdown = -1;
   }
 

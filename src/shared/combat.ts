@@ -29,9 +29,9 @@ export function stepWeapon(h: Held, inp: Input, def: WeaponDef, dt: number): { f
 }
 
 /** Directions of each pellet for a shot, with deterministic spread. */
-export function shotDirs(def: WeaponDef, yaw: number, pitch: number, r: () => number): Vec3[] {
+export function shotDirs(def: WeaponDef, yaw: number, pitch: number, r: () => number, mult = 1): Vec3[] {
   const out: Vec3[] = [];
-  const spread = (def.fire.spread * Math.PI) / 180;
+  const spread = (def.fire.spread * mult * Math.PI) / 180;
   for (let i = 0; i < def.fire.pellets; i++) {
     const a = r() * Math.PI * 2, m = Math.sqrt(r()) * spread;
     out.push(dirFromAngles(yaw + Math.cos(a) * m, pitch + Math.sin(a) * m));
@@ -56,4 +56,16 @@ export function rayPlayer(o: Vec3, d: Vec3, px: number, py: number, pz: number, 
   if (th < 0 && tb < 0) return null;
   if (th >= 0 && (tb < 0 || th <= tb)) return { t: th, head: true };
   return { t: tb, head: false };
+}
+
+/** Movement parameters while holding a weapon (weapon weight and aiming slow you down). */
+export function moveParams(base: import('./types').SimParams, def: WeaponDef | null, inp: Input): import('./types').SimParams {
+  let mult = def ? def.handling.moveSpeedMult : 1;
+  if (def && inp.alt) mult *= MOVE.adsSpeedMult;
+  return mult === 1 ? base : { ...base, speedMult: base.speedMult * mult };
+}
+
+/** Spread multiplier for the current stance. */
+export function spreadMult(def: WeaponDef, inp: Input, onGround: boolean) {
+  return (inp.alt ? def.handling.adsSpread : 1) * (onGround ? 1 : def.handling.airSpread);
 }

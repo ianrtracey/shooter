@@ -8,14 +8,15 @@ import { makeTexture } from './textures';
 let gunMats: Record<string, THREE.Material> | null = null;
 function gunMaterials() {
   if (gunMats) return gunMats;
-  const m = (kind: Parameters<typeof makeTexture>[0], c: string, s: number) => {
+  const m = (kind: Parameters<typeof makeTexture>[0], c: string, s: number, roughness: number, metalness: number) => {
     const t = makeTexture(kind, c, s); t.repeat.set(4, 4);
-    return new THREE.MeshLambertMaterial({ map: t });
+    return new THREE.MeshStandardMaterial({ map: t, roughness, metalness });
   };
   gunMats = {
-    steel: m('gunmetal', '#3b4048', 11), dark: m('gunmetal', '#22252a', 12), wood: m('wood', '#7c4a26', 13), brass: m('gunmetal', '#b98a2c', 14),
-    bone: m('paint', '#d6d0bd', 15), paint: m('paint', '#8a8f96', 17), accent: m('paint', '#cf5a1e', 16), skin: new THREE.MeshLambertMaterial({ color: 0x1c1f25 }),
-    cloth: m('paint', '#d9d4c4', 18), black: new THREE.MeshLambertMaterial({ color: 0x08090a }),
+    steel: m('gunmetal', '#4a5058', 11, 0.38, 0.75), dark: m('gunmetal', '#25282d', 12, 0.5, 0.55), wood: m('wood', '#7c4a26', 13, 0.6, 0),
+    brass: m('gunmetal', '#c49a3c', 14, 0.35, 0.85), bone: m('paint', '#d6d0bd', 15, 0.55, 0.05), paint: m('paint', '#8a8f96', 17, 0.5, 0.2),
+    accent: m('paint', '#cf5a1e', 16, 0.5, 0.1), skin: new THREE.MeshStandardMaterial({ color: 0x1c1f25, roughness: 0.8 }),
+    cloth: m('paint', '#d9d4c4', 18, 0.9, 0), black: new THREE.MeshStandardMaterial({ color: 0x08090a, roughness: 0.6 }),
   };
   return gunMats;
 }
@@ -26,7 +27,7 @@ export function resolveMat(m: Mat): THREE.Material {
   const key = JSON.stringify(m);
   let out = matCache.get(key);
   if (!out) {
-    out = 'glow' in m ? new THREE.MeshBasicMaterial({ color: m.glow }) : new THREE.MeshLambertMaterial({ color: m.color });
+    out = 'glow' in m ? new THREE.MeshBasicMaterial({ color: new THREE.Color(m.glow).multiplyScalar(2.2) }) : new THREE.MeshStandardMaterial({ color: m.color, roughness: 0.75 });
     matCache.set(key, out);
   }
   return out;
@@ -87,7 +88,7 @@ export function buildCharacter(def: CharacterDef, color: number, hat: string): C
     if (k === 'root') continue;
     const p = new THREE.Group(); p.position.set(...PIVOT_POS[k]); body.add(p); pivots[k] = p;
   }
-  const bodyMat = new THREE.MeshLambertMaterial({ color });
+  const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.7 });
   const mat = (m: Mat) => (m === kit.body ? bodyMat : resolveMat(m));
   const kit: CharacterKit = {
     body: { color },

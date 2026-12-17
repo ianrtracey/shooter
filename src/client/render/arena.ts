@@ -25,14 +25,16 @@ function boxGeometry(b: MapBox) {
 export function buildArena(map: GameMap, scene: THREE.Scene): Arena {
   const mood = MOOD_BY_ID[map.mood];
   const P = mood.palette;
-  const mats: Record<SurfaceMat, THREE.MeshLambertMaterial> = {
-    floor: new THREE.MeshLambertMaterial({ map: makeTexture('tile', P.floor, 3) }),
-    wall: new THREE.MeshLambertMaterial({ map: makeTexture('concrete', P.wall, 1) }),
-    wall2: new THREE.MeshLambertMaterial({ map: makeTexture('concrete', P.wall2, 2) }),
-    metal: new THREE.MeshLambertMaterial({ map: makeTexture('metal', P.metal, 4) }),
-    accent1: new THREE.MeshLambertMaterial({ map: makeTexture('paint', P.accent1, 5) }),
-    accent2: new THREE.MeshLambertMaterial({ map: makeTexture('paint', P.accent2, 6) }),
-    crate: new THREE.MeshLambertMaterial({ map: makeTexture('crate', '#8a6a3e', 7) }),
+  const std = (kind: Parameters<typeof makeTexture>[0], col: string, seed: number, roughness: number, metalness = 0) =>
+    new THREE.MeshStandardMaterial({ map: makeTexture(kind, col, seed), roughness, metalness });
+  const mats: Record<SurfaceMat, THREE.MeshStandardMaterial> = {
+    floor: std('tile', P.floor, 3, 0.7),
+    wall: std('concrete', P.wall, 1, 0.92),
+    wall2: std('concrete', P.wall2, 2, 0.92),
+    metal: std('metal', P.metal, 4, 0.55, 0.15),
+    accent1: std('paint', P.accent1, 5, 0.6),
+    accent2: std('paint', P.accent2, 6, 0.6),
+    crate: std('crate', '#8a6a3e', 7, 0.85),
   };
   const group = new THREE.Group();
   const byMat = new Map<SurfaceMat, THREE.BufferGeometry[]>();
@@ -63,7 +65,9 @@ export function buildArena(map: GameMap, scene: THREE.Scene): Arena {
   const half = map.size / 2 + 4;
   Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: 160 });
   sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.bias = -0.002;
+  sun.shadow.bias = -0.0008;
+  sun.shadow.normalBias = 0.04;
+  sun.shadow.radius = 3;
   group.add(sun);
   scene.add(group);
 
