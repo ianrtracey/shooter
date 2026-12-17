@@ -118,7 +118,7 @@ These are concept renders, not the game. A small throwaway script (`tools/concep
 4. **Palette LUT per mood.** A post pass maps colors through a 3D lookup table, so one map can look like a foggy sodium-lit night and the next a bleached afternoon with the same geometry.
 5. **Distance fog and simple lighting.** Exponential fog that fades to the mood color, one strong directional light, baked vertex ambient occlusion from the generator, and optionally a few point lights with hard falloff. No realtime shadows at first, fake blob shadows under players.
 6. **Optional retro wobble.** Subtle vertex snapping (the old-console jitter) as a toggle. Off by default because it can feel nauseating at high speed.
-7. **Viewmodels.** Guns drawn in a separate pass at their own FOV, with bob and sway. Low-poly, built from primitives in code at first so a new gun does not need a 3D artist.
+7. **Viewmodels.** Guns drawn in a separate pass at their own FOV, with bob and sway. Low-poly but properly modeled, with real silhouettes, round barrels and textured metal and wood. They are generated in code at first so a new gun does not need a 3D artist.
 8. **Characters.** Simple low-poly humanoids with blocky proportions, recolorable, plus hats or masks as cosmetic slots. Hitboxes are identical for every character for fairness.
 
 The whole pipeline lives in one package (`packages/render-retro`) so every map and weapon automatically gets the look.
@@ -127,9 +127,13 @@ Before and after the retro pass on the same scene. Left is the plain high-resolu
 
 ![Pipeline before and after](renders/pipeline-before-after.png)
 
-Placeholder characters and the first three weapons, all built from boxes in code.
+The first three weapons as placeholder designs. Weapons are modeled, not box-built: each one is a side-profile silhouette extruded with beveled edges, plus round barrels, sights, trigger guards and small textures for metal and wood. The models are still generated from a few lines of code per gun, so a new weapon needs no 3D artist, and a hand-made glTF model can replace any of them later.
 
-![Characters and weapons](renders/characters-and-weapons.png)
+![Weapons](renders/weapons.png)
+
+Placeholder characters: the same body and hitbox with different colors and hats.
+
+![Characters](renders/characters.png)
 
 ## 7. Levels: hundreds of maps
 
@@ -203,7 +207,7 @@ export default defineWeapon({
   projectile: { kind: "hitscan" },
   handling: { moveSpeedMult: 0.95, adsFov: null },
   spawn: { weight: 1.0, rarity: "common" },
-  model: { kind: "procedural", parts: ["barrel:short:2", "stock:block", "grip"] },
+  model: { kind: "procedural", profile: "break-action", barrels: 2, stock: "sawn", wood: "walnut" },
   sfx: { fire: [1.2, 0.05, 220, 0.01, 0.2, 0.3, 4] },
   hooks: {
     // optional custom behavior
