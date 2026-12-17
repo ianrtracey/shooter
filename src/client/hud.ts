@@ -1,0 +1,117 @@
+/** DOM heads-up display: health, ammo, round pips, killfeed, scoreboard, menus. */
+import type { MatchSnap, RosterEntry } from '../shared/protocol';
+import { settings, saveSettings } from './input';
+import { setVolume } from './audio';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const css = (c: number) => `#${(c >>> 0).toString(16).padStart(6, '0')}`;
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+export interface HudState {
+  hp: number; alive: boolean; weapon: string; ammo: string; zoom: number;
+  roster: RosterEntry[]; me: number; match: MatchSnap; speed: number; showScores: boolean; nearPickup: boolean;
+}
+
+export class Hud {
+  onResume = () => {};
+  onSettings = () => {};
+  private centerTimer = 0;
+  private hitTimer = 0;
+
+  constructor(room: string) {
+    $('hud').hidden = false;
+    const link = `${location.origin}/r/${room}`;
+    $('invite-link').textContent = link;
+    $('menu-link').textContent = link;
+    for (const id of ['invite-copy', 'menu-copy']) $(id).onclick = (e) => { e.stopPropagation(); void navigator.clipboard?.writeText(link); $(id).textContent = 'COPIED'; setTimeout(() => ($(id).textContent = 'COPY LINK'), 1200); };
+    $('resume').onclick = () => this.onResume();
+    const bind = (id: string, key: keyof typeof settings, parse: (v: string) => unknown) => {
+      const el = $<HTMLInputElement | HTMLSelectElement>(id);
+      if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = settings[key] as boolean;
+      else el.value = String(settings[key]);
+      el.onchange = el.oninput = () => {
+        (settings as Record<string, unknown>)[key] = el instanceof HTMLInputElement && el.type === 'checkbox' ? el.checked : parse(el.value);
+        saveSettings(); setVolume(settings.volume); this.onSettings();
+      };
+    };
+    bind('set-sens', 'sens', Number);
+    bind('set-fov', 'fov', Number);
+    bind('set-pixels', 'pixels', String);
+    bind('set-dither', 'dither', Boolean);
+    bind('set-volume', 'volume', Number);
+    this.setMenu(true);
+  }
+
+  setMenu(open: boolean) { $('menu').hidden = !open; }
+
+  setMap(title: string, sub: string, twist: string) {
+    $('map-name').textContent = title;
+    $('map-sub').textContent = sub;
+    $('map-twist').textContent = twist;
+  }
+
+  center(big: string, small = '', ms = 2000, color?: number) {
+    const el = $('center');
+    el.hidden = false;
+    $('center-big').textContent = big;
+    $('center-big').style.color = color !== undefined ? css(color) : '';
+    $('center-small').textContent = small;
+    clearTimeout(this.centerTimer);
+    this.centerTimer = window.setTimeout(() => (el.hidden = true), ms);
+  }
+
+  hitmarker(head: boolean) {
+    const el = $('hitmarker');
+    el.classList.toggle('head', head);
+    el.hidden = false;
+    clearTimeout(this.hitTimer);
+    this.hitTimer = window.setTimeout(() => (el.hidden = true), 140);
+  }
+
+  killBanner(name: string, head: boolean) {
+    const el = $('kill-banner');
+    el.textContent = `${head ? 'HEADSHOT ' : ''}ELIMINATED ${name.toUpperCase()}`;
+    el.hidden = false;
+    el.style.animation = 'none'; void el.offsetWidth; el.style.animation = '';
+    setTimeout(() => (el.hidden = true), 1600);
+  }
+
+  killfeed(by: string, byCol: number, to: string, toCol: number, weapon: string, head: boolean) {
+    const row = document.createElement('div');
+    row.innerHTML = by
+      ? `<b style="color:${css(byCol)}">${esc(by)}</b> <span>[${esc(weapon)}${head ? ' HS' : ''}]</span> <b style="color:${css(toCol)}">${esc(to)}</b>`
+      : `<b style="color:${css(toCol)}">${esc(to)}</b> <span>[${esc(weapon)}]</span>`;
+    $('killfeed').prepend(row);
+    setTimeout(() => row.remove(), 5000);
+    while ($('killfeed').children.length > 5) $('killfeed').lastChild!.remove();
+  }
+
+  update(s: HudState) {
+    const m = s.match;
+    $('hp-fill').style.width = `${Math.max(0, s.hp)}%`;
+    $('hp-fill').classList.toggle('low', s.hp <= 40);
+    $('hp-num').textContent = String(Math.max(0, s.hp));
+    $('ammo').textContent = s.ammo;
+    $('weapon').textContent = s.weapon;
+    $('crosshair').hidden = !s.alive || s.zoom > 0.6;
+    $('scope').hidden = s.zoom <= 0.6;
+    $('prompt').hidden = !s.nearPickup;
+    $('dead').hidden = s.alive || m.phase === 'warmup';
+    $('vitals').hidden = !s.alive;
+
+    const waiting = m.phase === 'warmup';
+    $('invite').hidden = !waiting;
+    $('pips').hidden = waiting;
+    if (!waiting) {
+      const sorted = [...s.roster].sort((a, b) => b.score - a.score).slice(0, 4);
+      $('pips').innerHTML = sorted.map((r) => `<div class="pip-row"><span style="color:${css(r.color)}">${esc(r.name)}${r.id === s.me ? ' (you)' : ''}</span>${Array.from({ length: m.target }, (_, i) => `<i style="${i < r.score ? `background:${css(r.color)}` : ''}"></i>`).join('')}</div>`).join('');
+    }
+    $('timer').textContent = m.phase === 'playing' ? `${Math.ceil(m.timer)}` : '';
+    $('scores').hidden = !s.showScores;
+    if (s.showScores) {
+      $('scores-body').innerHTML = [...s.roster].sort((a, b) => b.score - a.score || b.kills - a.kills).map((r) =>
+        `<tr${r.id === s.me ? ' class="me"' : ''}><td style="color:${css(r.color)}">${esc(r.name)}</td><td>${r.score}</td><td>${r.kills}</td><td>${r.deaths}</td></tr>`).join('');
+      $('scores-title').textContent = waiting ? 'WARMUP' : `ROUND ${m.round}  /  FIRST TO ${m.target}`;
+    }
+  }
+}

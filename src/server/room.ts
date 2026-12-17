@@ -6,7 +6,7 @@ import { stepBody, bodyHeight, eyeHeight } from '../shared/movement';
 import { newHeld, stepWeapon, shotDirs, falloff, rayPlayer } from '../shared/combat';
 import { WEAPON_BY_ID, SIDEARM } from '../shared/content/weapons';
 import { TWIST_BY_ID } from '../shared/content/twists';
-import { rng, type Vec3 } from '../shared/math';
+import { rng, dirFromAngles, type Vec3 } from '../shared/math';
 import { DT, MAX_HP, defaultParams, emptyInput, newBody, type Body, type Held, type Input, type SimParams } from '../shared/types';
 import type { ClientMsg, GameEvent, MatchSnap, Phase, PlayerSnap, ServerMsg } from '../shared/protocol';
 import type { HookCtx } from '../shared/content/weapon';
@@ -19,7 +19,7 @@ interface Player {
   id: number; ws: WebSocket; name: string; color: number; hat: string;
   body: Body; held: Held | null; hp: number; alive: boolean;
   queue: Input[]; last: Input; ack: number;
-  score: number; kills: number; deaths: number; respawnT: number; lastUse: boolean;
+  score: number; kills: number; deaths: number; respawnT: number; lastUse: boolean; life: number;
 }
 interface Pickup { id: number; w: string; x: number; y: number; z: number; held: Held | null }
 
@@ -53,7 +53,7 @@ export class Room {
     const p: Player = {
       id, ws, name: (hello.name || 'player').slice(0, 14), color: hello.color >>> 0, hat: String(hello.hat || 'none').slice(0, 16),
       body: newBody(), held: null, hp: MAX_HP, alive: false, queue: [], last: emptyInput(), ack: 0,
-      score: 0, kills: 0, deaths: 0, respawnT: 0, lastUse: false,
+      score: 0, kills: 0, deaths: 0, respawnT: 0, lastUse: false, life: 0,
     };
     this.players.set(id, p);
     send(ws, { t: 'welcome', id, room: this.code, tick: this.tick });
@@ -132,7 +132,7 @@ export class Room {
     }
     this.events.push({ e: 'shot', by: p.id, w: def.id, o: [round2(eye.x), round2(eye.y), round2(eye.z)], ends });
     const ctx = this.hookCtx(p);
-    def.hooks?.onFire?.(ctx, dirs[0]);
+    def.hooks?.onFire?.(ctx, dirFromAngles(inp.yaw, inp.pitch));
     for (const [id, h] of dmgBy) {
       const t = this.players.get(id);
       if (!t || !t.alive) continue;
@@ -261,7 +261,7 @@ export class Room {
     const s = index !== undefined ? spawns[index % spawns.length] : this.farthestSpawn(p);
     p.body = newBody(s.x, s.y, s.z, s.yaw);
     p.body.onGround = true;
-    p.hp = MAX_HP; p.alive = true;
+    p.hp = MAX_HP; p.alive = true; p.life++;
     p.held = withSidearm ? newHeld(WEAPON_BY_ID[SIDEARM]) : null;
   }
 
@@ -290,7 +290,7 @@ export class Room {
     const ev = this.events;
     this.events = [];
     for (const p of this.players.values()) {
-      send(p.ws, { t: 'snap', tick: this.tick, you: { ack: p.ack, body: p.body, held: p.held, hp: p.hp, alive: p.alive }, players, pickups, match, roster, ev });
+      send(p.ws, { t: 'snap', tick: this.tick, you: { ack: p.ack, body: p.body, held: p.held, hp: p.hp, alive: p.alive, life: p.life }, players, pickups, match, roster, ev });
     }
   }
 }
