@@ -3,11 +3,16 @@
  * multisampled target; a post pass applies exposure, filmic tone mapping,
  * the map mood's color grade and a soft vignette. Quality 'retro' renders at
  * 405 lines with nearest upscaling and a light ordered dither instead.
+ * Quality 'mobile' (the default on phones) uses smaller shadows and 2x MSAA, and
+ * scales its render resolution up and down every second to hold the frame rate.
  */
 import * as THREE from 'three';
 import { texOptions } from './textures';
 
-export type Quality = 'high' | 'balanced' | 'retro';
+export type Quality = 'high' | 'balanced' | 'mobile' | 'retro';
+
+/** Per-quality knobs other render code reads (the arena builds its sun shadow from this). */
+export const gfx = { shadowSize: 2048 };
 
 export class RetroRenderer {
   renderer: THREE.WebGLRenderer;
@@ -51,7 +56,7 @@ export class RetroRenderer {
   private makeTarget() {
     const retro = this.mode === 'retro';
     return new THREE.WebGLRenderTarget(4, 4, {
-      type: THREE.HalfFloatType, samples: retro ? 0 : 4, depthBuffer: true,
+      type: THREE.HalfFloatType, samples: retro ? 0 : this.mode === 'mobile' ? 2 : 4, depthBuffer: true,
       minFilter: retro ? THREE.NearestFilter : THREE.LinearFilter, magFilter: retro ? THREE.NearestFilter : THREE.LinearFilter,
     });
   }
@@ -64,7 +69,10 @@ export class RetroRenderer {
     this.rt = this.makeTarget();
     this.post.uniforms.t.value = this.rt.texture;
     this.post.uniforms.retro.value = q === 'retro' ? 1 : 0;
-    this.renderer.shadowMap.type = q === 'retro' ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = q === 'retro' ? THREE.BasicShadowMap : q === 'mobile' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    gfx.shadowSize = q === 'mobile' ? 1024 : 2048;
+    texOptions.anisotropy = Math.min(q === 'mobile' ? 4 : 8, this.renderer.capabilities.getMaxAnisotropy());
+    this.scale = 1;
     if (this.width) this.resize(this.width, this.height);
   }
 
@@ -74,11 +82,33 @@ export class RetroRenderer {
   }
   setFlash(r: number, g: number, b: number, a: number) { this.post.uniforms.flash.value.set(r, g, b, a); }
 
+  /** Render-resolution multiplier, 'mobile' only. Adjusted by adapt(). */
+  scale = 1;
+  private frameAvg = 1 / 60;
+  private adaptT = 0;
+
+  /**
+   * Dynamic resolution for 'mobile': drop the internal resolution when frames
+   * run long, raise it back when there is headroom. Called once per frame.
+   */
+  adapt(dt: number) {
+    if (this.mode !== 'mobile' || dt <= 0) return;
+    this.frameAvg += (dt - this.frameAvg) * 0.1;
+    this.adaptT += dt;
+    if (this.adaptT < 1) return;
+    this.adaptT = 0;
+    let next = this.scale;
+    if (this.frameAvg > 1 / 50) next = Math.max(0.55, this.scale * 0.85);
+    else if (this.frameAvg < 1 / 58 && this.scale < 1) next = Math.min(1, this.scale * 1.08);
+    if (Math.abs(next - this.scale) > 0.01) { this.scale = next; this.resize(this.width, this.height); }
+  }
+
   resize(w: number, h: number) {
-    const dpr = Math.min(window.devicePixelRatio || 1, this.mode === 'high' ? 2 : 1);
+    const cap = this.mode === 'high' ? 2 : this.mode === 'mobile' ? 1.5 : 1;
+    const dpr = Math.min(window.devicePixelRatio || 1, cap);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
-    const ih = this.mode === 'retro' ? 405 : Math.round(h * dpr);
+    const ih = this.mode === 'retro' ? 405 : Math.round(h * dpr * (this.mode === 'mobile' ? this.scale : 1));
     this.rt.setSize(Math.round((ih * w) / h), ih);
     this.width = w; this.height = h;
   }

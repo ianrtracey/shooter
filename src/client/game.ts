@@ -21,10 +21,12 @@ import type { WeaponDef, HookCtx } from '../shared/content/weapon';
 import { RetroRenderer } from './render/retro';
 import { buildArena, type Arena } from './render/arena';
 import { buildCharacter, buildGun, resolveMat, type CharacterRig } from './render/models';
-import { Controls, settings } from './input';
+import { Controls, settings, isTouch } from './input';
+import { TouchControls } from './touch';
 import { initAudio, play, gunshot } from './audio';
 import { Hud } from './hud';
 
+const $menuOpen = () => document.getElementById('menu')?.hidden === false;
 const INTERP_TICKS = 6; // render other players 100 ms in the past
 const CHARACTER = CHARACTERS[0];
 const STEP_DIST = 2.4; // meters between footsteps at run speed
@@ -47,6 +49,7 @@ export class Game {
   private worldFlash = new THREE.PointLight(0xffc870, 0, 12, 2);
   private controls: Controls;
   private hud: Hud;
+  private touch: TouchControls | null = null;
 
   id = 0;
   private map: GameMap | null = null;
@@ -118,9 +121,14 @@ export class Game {
     this.vmFlash.visible = false;
     this.applySettings();
     window.addEventListener('resize', () => this.resize());
+    window.visualViewport?.addEventListener('resize', () => this.resize());
+    window.addEventListener('orientationchange', () => setTimeout(() => this.resize(), 250));
     this.resize();
     this.controls.onLockChange = (locked) => { this.hud.setLocked(locked); if (locked) initAudio(); };
-    canvas.addEventListener('click', () => { if (!this.controls.locked) this.controls.lock(); });
+    if (isTouch) {
+      this.touch = new TouchControls(this.controls);
+      this.controls.setTouchActive(true);
+    } else canvas.addEventListener('click', () => { if (!this.controls.locked) this.controls.lock(); });
     this.hud.onSettings = () => this.applySettings();
     ws.addEventListener('message', (e) => this.onMessage(JSON.parse(e.data) as ServerMsg));
     requestAnimationFrame((t) => this.frame(t));
@@ -136,7 +144,7 @@ export class Game {
   }
 
   private resize() {
-    const w = window.innerWidth, h = window.innerHeight;
+    const w = window.innerWidth, h = window.visualViewport?.height ? Math.min(window.innerHeight, Math.round(window.visualViewport.height)) : window.innerHeight;
     this.retro.resize(w, h);
     this.camera.aspect = this.vmCam.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -184,6 +192,7 @@ export class Game {
       // fresh spawn: face the spawn direction, drop stale inputs, no smoothing
       this.life = you.life;
       this.controls.yaw = you.spawnYaw; this.controls.pitch = 0;
+      if (this.touch) this.controls.mouse.delete(2); // aim is a toggle on touch: start each life unaimed
       this.pending = [];
       this.prev = { ...this.body };
       this.offset.set(0, 0, 0);
@@ -203,12 +212,12 @@ export class Game {
   private sample(): Input {
     const c = this.controls, k = (...a: string[]) => c.key(...a);
     const inp = emptyInput(++this.seq);
-    inp.mx = (k('KeyD') ? 1 : 0) - (k('KeyA') ? 1 : 0);
-    inp.mz = (k('KeyW') ? 1 : 0) - (k('KeyS') ? 1 : 0);
+    inp.mx = Math.max(-1, Math.min(1, (k('KeyD') ? 1 : 0) - (k('KeyA') ? 1 : 0) + c.moveX));
+    inp.mz = Math.max(-1, Math.min(1, (k('KeyW') ? 1 : 0) - (k('KeyS') ? 1 : 0) + c.moveY));
     inp.yaw = c.yaw; inp.pitch = c.pitch;
     inp.jump = k('Space');
     inp.crouch = k('KeyC', 'ControlLeft', 'ShiftRight');
-    inp.sprint = k('ShiftLeft') && !c.mouse.has(2);
+    inp.sprint = (k('ShiftLeft') || c.touchSprint) && !c.mouse.has(2);
     inp.fire = c.mouse.has(0);
     inp.alt = c.mouse.has(2) && !!this.held;
     inp.reload = k('KeyR');
@@ -513,6 +522,7 @@ export class Game {
     this.hurtFlash = Math.max(0, this.hurtFlash - dt * 1.6);
     this.retro.setFlash(0.75, 0.04, 0.03, this.hurtFlash * 0.55);
     const scoped = !!def?.handling.zoomFov && aimE > 0.85;
+    this.retro.adapt(dt);
     this.retro.render(this.scene, this.camera, this.alive && !scoped ? this.vmScene : undefined, this.vmCam);
     this.updateHud(def, aimE, scoped, speed);
     this.controls.lookDX = this.controls.lookDY = 0;
@@ -792,6 +802,11 @@ export class Game {
       showScores: this.controls.keys.has('Tab') || m.phase === 'roundEnd' || m.phase === 'matchEnd',
       nearPickup: this.alive && !!this.held && this.nearPickup(),
     });
+    if (this.touch) {
+      this.touch.setNearPickup(this.alive && !!this.held && this.nearPickup());
+      this.touch.setAiming(this.controls.mouse.has(2));
+      this.touch.setVisible(!$menuOpen());
+    }
     if (m.phase !== this.lastPhase) {
       if (m.phase === 'playing' && this.lastPhase === 'countdown') { play('go'); this.hud.center('GO', '', 600); }
       if (m.phase === 'roundEnd') this.hud.center(m.winner ? `${name(m.winner).toUpperCase()} WINS THE ROUND` : 'DRAW', `round ${m.round}`, 3000, m.winner ? col(m.winner) : undefined);

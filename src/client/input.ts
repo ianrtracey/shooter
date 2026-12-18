@@ -1,12 +1,24 @@
-/** Keyboard and mouse state with pointer lock. */
+/** Keyboard and mouse state with pointer lock, plus the shared look/move state touch controls drive. */
+import type { Quality } from './render/retro';
+
+/** Phones and tablets: a coarse primary pointer and no hover. `?touch=1` / `?touch=0` force it either way. */
+export const isTouch = (() => {
+  const q = new URLSearchParams(location.search).get('touch');
+  if (q === '1') return true;
+  if (q === '0') return false;
+  return matchMedia('(pointer: coarse)').matches && !matchMedia('(hover: hover)').matches;
+})();
+
 export const settings = {
   sens: Number(localStorage.getItem('sens') ?? 0.0022),
-  fov: Number(localStorage.getItem('fov') ?? 90),
-  quality: (localStorage.getItem('quality') ?? 'high') as 'high' | 'balanced' | 'retro',
+  touchSens: Number(localStorage.getItem('touchSens') ?? 0.0065),
+  fov: Number(localStorage.getItem('fov') ?? (isTouch ? 85 : 90)),
+  quality: (localStorage.getItem('quality') ?? (isTouch ? 'mobile' : 'high')) as Quality,
   volume: Number(localStorage.getItem('volume') ?? 0.7),
 };
 export function saveSettings() {
   localStorage.setItem('sens', String(settings.sens));
+  localStorage.setItem('touchSens', String(settings.touchSens));
   localStorage.setItem('fov', String(settings.fov));
   localStorage.setItem('quality', settings.quality);
   localStorage.setItem('volume', String(settings.volume));
@@ -19,6 +31,9 @@ export class Controls {
   pitch = 0;
   lookDX = 0; lookDY = 0; // accumulated this frame, for weapon sway
   locked = false;
+  /** Analog movement from the touch stick, -1..1 (added to the keys). */
+  moveX = 0; moveY = 0;
+  touchSprint = false;
   onLockChange: (locked: boolean) => void = () => {};
 
   constructor(private el: HTMLElement) {
@@ -36,16 +51,28 @@ export class Controls {
       if (!this.locked) return;
       // ignore the occasional huge spike some browsers emit on lock / focus changes
       if (Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400) return;
-      const s = settings.sens * this.sensScale;
-      this.yaw -= e.movementX * s;
-      this.pitch = Math.max(-1.5, Math.min(1.5, this.pitch - e.movementY * s));
-      this.lookDX += e.movementX; this.lookDY += e.movementY;
+      this.look(e.movementX, e.movementY, settings.sens);
     });
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === el;
       if (!this.locked) { this.keys.clear(); this.mouse.clear(); }
       this.onLockChange(this.locked);
     });
+  }
+
+  /** Turn the view by a pointer delta in pixels. */
+  look(dx: number, dy: number, sens: number) {
+    const s = sens * this.sensScale;
+    this.yaw -= dx * s;
+    this.pitch = Math.max(-1.5, Math.min(1.5, this.pitch - dy * s));
+    this.lookDX += dx; this.lookDY += dy;
+  }
+
+  /** Touch mode has no pointer lock: input is live for the whole match. */
+  setTouchActive(on: boolean) {
+    this.locked = on;
+    if (!on) { this.keys.clear(); this.mouse.clear(); this.moveX = this.moveY = 0; this.touchSprint = false; }
+    this.onLockChange(on);
   }
 
   sensScale = 1;

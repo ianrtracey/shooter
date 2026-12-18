@@ -1,5 +1,6 @@
 /** Builds the three.js scene content for a generated map with its mood. */
 import * as THREE from 'three';
+import { gfx } from './retro';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GameMap, MapBox, SurfaceMat } from '../../shared/mapgen';
 import { MOOD_BY_ID } from '../../shared/content/moods';
@@ -64,7 +65,7 @@ export function buildArena(map: GameMap, scene: THREE.Scene): Arena {
   sun.castShadow = true;
   const half = map.size / 2 + 4;
   Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: 160 });
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(gfx.shadowSize, gfx.shadowSize);
   sun.shadow.bias = -0.0008;
   sun.shadow.normalBias = 0.04;
   sun.shadow.radius = 3;

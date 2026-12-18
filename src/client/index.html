@@ -2,7 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="TurboTat" />
+  <meta name="theme-color" content="#07090c" />
   <title>TurboTat</title>
   <link rel="icon" href="data:," />
 </head>
@@ -17,7 +22,8 @@
     <div id="colors"></div>
     <label>HAT <select id="hat"></select></label>
     <button id="go" class="big">CREATE ROOM</button>
-    <p class="keys">WASD move &middot; SHIFT sprint &middot; SPACE jump &middot; C / CTRL crouch, slide when fast &middot; MOUSE shoot &middot; RIGHT CLICK aim &middot; R reload &middot; E swap weapon &middot; TAB scores &middot; ESC settings</p>
+    <p class="keys desk">WASD move &middot; SHIFT sprint &middot; SPACE jump &middot; C / CTRL crouch, slide when fast &middot; MOUSE shoot &middot; RIGHT CLICK aim &middot; R reload &middot; E swap weapon &middot; TAB scores &middot; ESC settings</p>
+    <p class="keys mob">Hold your phone sideways. Left thumb moves (push all the way to sprint), drag the right side to look. SLIDE while running to slide. Tip: Share, then Add to Home Screen for full screen.</p>
   </section>
 
   <div id="hud" hidden>
@@ -41,13 +47,15 @@
     <section id="menu" class="panel" hidden>
       <div class="menu-head">SETTINGS <button id="menu-close">CLOSE</button></div>
       <div class="row">INVITE <span id="menu-link"></span> <button id="menu-copy">COPY LINK</button></div>
-      <label>MOUSE SENSITIVITY <input id="set-sens" type="range" min="0.0005" max="0.006" step="0.0001" /></label>
+      <label class="desk">MOUSE SENSITIVITY <input id="set-sens" type="range" min="0.0005" max="0.006" step="0.0001" /></label>
+      <label class="mob">LOOK SENSITIVITY <input id="set-touch-sens" type="range" min="0.002" max="0.016" step="0.0005" /></label>
       <label>FIELD OF VIEW <input id="set-fov" type="range" min="70" max="110" step="1" /></label>
-      <label>GRAPHICS <select id="set-quality"><option value="high">High (sharp, antialiased)</option><option value="balanced">Balanced (faster)</option><option value="retro">Retro (pixel look)</option></select></label>
+      <label>GRAPHICS <select id="set-quality"><option value="high">High (sharp, antialiased)</option><option value="balanced">Balanced (faster)</option><option value="mobile">Phone (smooth, auto resolution)</option><option value="retro">Retro (pixel look)</option></select></label>
       <label>VOLUME <input id="set-volume" type="range" min="0" max="1" step="0.05" /></label>
-      <p class="keys">WASD move &middot; SHIFT sprint &middot; SPACE jump &middot; C / CTRL crouch, slide when fast &middot; LEFT CLICK shoot &middot; RIGHT CLICK aim &middot; R reload &middot; E swap weapon &middot; TAB scores &middot; ESC release mouse</p>
+      <p class="keys desk">WASD move &middot; SHIFT sprint &middot; SPACE jump &middot; C / CTRL crouch, slide when fast &middot; LEFT CLICK shoot &middot; RIGHT CLICK aim &middot; R reload &middot; E swap weapon &middot; TAB scores &middot; ESC release mouse</p>
     </section>
   </div>
+  <div id="rotate" class="panel">ROTATE YOUR PHONE<small>TurboTat plays in landscape</small></div>
   <div id="disconnected" class="panel" hidden>DISCONNECTED <button onclick="location.reload()" class="big">RECONNECT</button></div>
   <script type="module" src="./main.ts"></script>
 </body>

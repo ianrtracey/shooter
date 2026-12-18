@@ -2,6 +2,10 @@
 import './style.css';
 import { Game } from './game';
 import { CHARACTERS } from '../shared/content/characters';
+import { isTouch } from './input';
+import { initAudio } from './audio';
+
+if (isTouch) document.body.classList.add('touch');
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const CHAR = CHARACTERS[0];
@@ -45,6 +49,7 @@ function lobby() {
     localStorage.setItem('hat', profile.hat);
     const code = roomMatch ? roomMatch[1].toUpperCase() : newCode();
     if (!roomMatch) history.replaceState(null, '', `/r/${code}`);
+    initAudio(); // inside the tap, so iOS lets sound start
     connect(code);
   };
   go.onclick = start;
@@ -53,6 +58,7 @@ function lobby() {
 
 function connect(code: string) {
   $('lobby').hidden = true;
+  document.body.classList.add('ingame');
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(`${proto}://${location.host}/ws?room=${code}`);
   const canvas = $<HTMLCanvasElement>('view');

@@ -1,6 +1,6 @@
 /** DOM heads-up display: health, ammo, round pips, killfeed, scoreboard, menus. */
 import type { MatchSnap, RosterEntry } from '../shared/protocol';
-import { settings, saveSettings } from './input';
+import { settings, saveSettings, isTouch } from './input';
 import { setVolume } from './audio';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -35,6 +35,8 @@ export class Hud {
       };
     };
     bind('set-sens', 'sens', Number);
+    bind('set-touch-sens', 'touchSens', Number);
+    if (isTouch) $('prompt').textContent = 'TAP SWAP TO PICK UP';
     bind('set-fov', 'fov', Number);
     bind('set-quality', 'quality', String);
     bind('set-volume', 'volume', Number);
@@ -42,7 +44,7 @@ export class Hud {
 
   setMenu(open: boolean) { $('menu').hidden = !open; }
   /** Settings button only shows while the mouse is free. */
-  setLocked(locked: boolean) { $('gear').hidden = locked; if (locked) this.setMenu(false); }
+  setLocked(locked: boolean) { if (isTouch) return; $('gear').hidden = locked; if (locked) this.setMenu(false); }
 
   /** Red arc pointing toward an attacker. angle: radians, 0 = in front, positive = to the right. */
   damageFrom(angle: number) {
