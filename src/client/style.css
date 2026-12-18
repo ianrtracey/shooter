@@ -93,7 +93,8 @@ body.touch.ingame { touch-action: none; }
 @media (max-height: 520px) {
   .panel { padding: 14px 20px; gap: 8px; max-height: calc(100% - 16px); overflow-y: auto; -webkit-overflow-scrolling: touch; }
   h1 { font-size: 30px; }
-  .tag { margin: 0; }
+  .tag { margin: 0; font-size: 12px; }
+  .keys { font-size: 10px; margin-top: 2px; }
   button.big { font-size: 16px; padding: 10px 18px; }
   .swatch { width: 28px; height: 28px; }
 }
