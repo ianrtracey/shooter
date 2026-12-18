@@ -1,6 +1,6 @@
-# Shooter: technical and design plan (v0.1)
+# TurboTat: technical and design plan (v0.1)
 
-Codename "shooter" until we pick a real name. Questions for Ian are marked **Q1, Q2, ...** and collected at the end.
+The game is called TurboTat (turbotat.com). Questions for Ian are marked **Q1, Q2, ...** and collected at the end.
 
 ## 1. What we are building
 

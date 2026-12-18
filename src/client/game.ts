@@ -119,9 +119,8 @@ export class Game {
     this.applySettings();
     window.addEventListener('resize', () => this.resize());
     this.resize();
-    this.controls.onLockChange = (locked) => { this.hud.setMenu(!locked); if (locked) initAudio(); };
+    this.controls.onLockChange = (locked) => { this.hud.setLocked(locked); if (locked) initAudio(); };
     canvas.addEventListener('click', () => { if (!this.controls.locked) this.controls.lock(); });
-    this.hud.onResume = () => this.controls.lock();
     this.hud.onSettings = () => this.applySettings();
     ws.addEventListener('message', (e) => this.onMessage(JSON.parse(e.data) as ServerMsg));
     requestAnimationFrame((t) => this.frame(t));

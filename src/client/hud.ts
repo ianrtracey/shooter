@@ -14,7 +14,6 @@ export interface HudState {
 }
 
 export class Hud {
-  onResume = () => {};
   onSettings = () => {};
   private centerTimer = 0;
   private hitTimer = 0;
@@ -22,10 +21,10 @@ export class Hud {
   constructor(room: string) {
     $('hud').hidden = false;
     const link = `${location.origin}/r/${room}`;
-    $('invite-link').textContent = link;
     $('menu-link').textContent = link;
-    for (const id of ['invite-copy', 'menu-copy']) $(id).onclick = (e) => { e.stopPropagation(); void navigator.clipboard?.writeText(link); $(id).textContent = 'COPIED'; setTimeout(() => ($(id).textContent = 'COPY LINK'), 1200); };
-    $('resume').onclick = () => this.onResume();
+    for (const id of ['menu-copy']) $(id).onclick = (e) => { e.stopPropagation(); void navigator.clipboard?.writeText(link); $(id).textContent = 'COPIED'; setTimeout(() => ($(id).textContent = 'COPY LINK'), 1200); };
+    $('gear').onclick = (e) => { e.stopPropagation(); this.setMenu($('menu').hidden === true); };
+    $('menu-close').onclick = (e) => { e.stopPropagation(); this.setMenu(false); };
     const bind = (id: string, key: keyof typeof settings, parse: (v: string) => unknown) => {
       const el = $<HTMLInputElement | HTMLSelectElement>(id);
       if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = settings[key] as unknown as boolean;
@@ -39,10 +38,11 @@ export class Hud {
     bind('set-fov', 'fov', Number);
     bind('set-quality', 'quality', String);
     bind('set-volume', 'volume', Number);
-    this.setMenu(true);
   }
 
   setMenu(open: boolean) { $('menu').hidden = !open; }
+  /** Settings button only shows while the mouse is free. */
+  setLocked(locked: boolean) { $('gear').hidden = locked; if (locked) this.setMenu(false); }
 
   /** Red arc pointing toward an attacker. angle: radians, 0 = in front, positive = to the right. */
   damageFrom(angle: number) {

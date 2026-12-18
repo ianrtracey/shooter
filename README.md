@@ -1,7 +1,7 @@
-# shooter
+# TurboTat
 
 A fast, browser-based, multiplayer-by-default arena shooter. Open a link, send it to friends, play.
-Working title. The design plan is in [docs/PLAN.md](docs/PLAN.md).
+Play at https://turbotat.com. The design plan is in [docs/PLAN.md](docs/PLAN.md).
 
 ## Play locally
 
@@ -24,7 +24,7 @@ npm run build && npm start   # serves the client and the WebSocket on $PORT (def
 ## Controls
 
 WASD move, Shift sprint, Space jump, C or Ctrl crouch (crouch while running fast to slide, jump out of a slide to keep speed),
-mouse to shoot, right click to zoom (Arc Lance), R reload, E swap for the weapon on the floor, Tab scores, Esc menu and settings.
+left click to shoot, right click to aim down sights (scope on the Arc Lance), R reload, E swap for the weapon on the floor, Tab scores. Esc frees the mouse and shows the Settings button (invite link, graphics, sensitivity, FOV, volume, controls).
 
 ## How a match works
 

@@ -3,21 +3,21 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>shooter</title>
+  <title>TurboTat</title>
   <link rel="icon" href="data:," />
 </head>
 <body>
   <canvas id="view"></canvas>
 
   <section id="lobby" class="panel">
-    <h1>SHOOTER<small>working title</small></h1>
+    <h1>TURBOTAT</h1>
     <p class="tag">fast rounds. new map every round. last one standing.</p>
     <label>NAME <input id="name" maxlength="14" autocomplete="off" spellcheck="false" /></label>
     <label>COLOR</label>
     <div id="colors"></div>
     <label>HAT <select id="hat"></select></label>
     <button id="go" class="big">CREATE ROOM</button>
-    <p class="keys">WASD move &middot; SHIFT sprint &middot; SPACE jump &middot; C / CTRL crouch, slide when fast &middot; MOUSE shoot &middot; RIGHT CLICK zoom &middot; R reload &middot; E swap weapon &middot; TAB scores &middot; ESC menu</p>
+    <p class="keys">WASD move &middot; SHIFT sprint &middot; SPACE jump &middot; C / CTRL crouch, slide when fast &middot; MOUSE shoot &middot; RIGHT CLICK aim &middot; R reload &middot; E swap weapon &middot; TAB scores &middot; ESC settings</p>
   </section>
 
   <div id="hud" hidden>
@@ -35,15 +35,17 @@
     <div id="center" hidden><div id="center-big"></div><div id="center-small"></div></div>
     <div id="kill-banner" hidden></div>
     <div id="dead" hidden>YOU ARE OUT &middot; SPECTATING UNTIL NEXT ROUND</div>
-    <div id="invite" hidden>WARMUP &middot; WAITING FOR FRIENDS<br /><span id="invite-link"></span> <button id="invite-copy">COPY LINK</button></div>
+    <div id="invite" hidden>WARMUP &middot; WAITING FOR FRIENDS &middot; INVITE LINK IN SETTINGS</div>
+    <button id="gear" title="Settings">&#9881; SETTINGS</button>
     <div id="scores" hidden><div id="scores-title"></div><table><thead><tr><th>PLAYER</th><th>ROUNDS</th><th>KILLS</th><th>DEATHS</th></tr></thead><tbody id="scores-body"></tbody></table></div>
     <section id="menu" class="panel" hidden>
-      <button id="resume" class="big">CLICK TO PLAY</button>
+      <div class="menu-head">SETTINGS <button id="menu-close">CLOSE</button></div>
       <div class="row">INVITE <span id="menu-link"></span> <button id="menu-copy">COPY LINK</button></div>
       <label>MOUSE SENSITIVITY <input id="set-sens" type="range" min="0.0005" max="0.006" step="0.0001" /></label>
       <label>FIELD OF VIEW <input id="set-fov" type="range" min="70" max="110" step="1" /></label>
       <label>GRAPHICS <select id="set-quality"><option value="high">High (sharp, antialiased)</option><option value="balanced">Balanced (faster)</option><option value="retro">Retro (pixel look)</option></select></label>
       <label>VOLUME <input id="set-volume" type="range" min="0" max="1" step="0.05" /></label>
+      <p class="keys">WASD move &middot; SHIFT sprint &middot; SPACE jump &middot; C / CTRL crouch, slide when fast &middot; LEFT CLICK shoot &middot; RIGHT CLICK aim &middot; R reload &middot; E swap weapon &middot; TAB scores &middot; ESC release mouse</p>
     </section>
   </div>
   <div id="disconnected" class="panel" hidden>DISCONNECTED <button onclick="location.reload()" class="big">RECONNECT</button></div>
