@@ -1,4 +1,10 @@
 /** Entry: lobby (name, color, hat, create or join a room), then the game. */
+import '@fontsource/rajdhani/500.css';
+import '@fontsource/rajdhani/600.css';
+import '@fontsource/rajdhani/700.css';
+import '@fontsource/barlow-condensed/600.css';
+import '@fontsource/barlow-condensed/700.css';
+import '@fontsource/barlow-condensed/700-italic.css';
 import './style.css';
 import { Game } from './game';
 import { CHARACTERS } from '../shared/content/characters';

@@ -25,6 +25,7 @@ import { Controls, settings, isTouch } from './input';
 import { TouchControls } from './touch';
 import { initAudio, play, gunshot, impact, whiz, shells, footstep, mechanism, updateLoops, type Surface, type Gait, type MechSound } from './audio';
 import { Hud } from './hud';
+import { buildMuzzleFlash, puffTex, softTex, sprite } from './render/fx';
 
 const $menuOpen = () => document.getElementById('menu')?.hidden === false;
 const INTERP_TICKS = 6; // render other players 100 ms in the past
@@ -51,7 +52,7 @@ const spring = (x: number, v: number, stiff: number, damp: number, dt: number): 
 function substep(dt: number, fn: (h: number) => void) { const n = Math.max(1, Math.ceil(dt / 0.004)); for (let i = 0; i < n; i++) fn(dt / n); }
 
 interface Remote { rig: CharacterRig; gunId: string | null; gun: THREE.Object3D | null; phase: number; color: number; hat: string; flash: THREE.Object3D; stepAcc: number; lastPos: THREE.Vector3; hitT: number; flinch: number }
-interface Particle { mesh: THREE.Mesh; vel: THREE.Vector3; life: number; max: number; gravity: number; shrink: boolean }
+interface Particle { mesh: THREE.Mesh | THREE.Sprite; vel: THREE.Vector3; life: number; max: number; gravity: number; shrink: boolean; alpha?: number; grow?: number }
 interface Decal { mesh: THREE.Mesh; age: number }
 interface Streak { mesh: THREE.Mesh; from: THREE.Vector3; dir: THREE.Vector3; dist: number; travelled: number; speed: number; len: number }
 
@@ -412,13 +413,16 @@ export class Game {
 
   /** A short-lived puff of muzzle smoke. */
   private smoke(p: THREE.Vector3, dir: THREE.Vector3, count: number) {
-    for (let i = 0; i < count; i++) {
-      const m = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), new THREE.MeshBasicMaterial({ color: 0xc8c4bc, transparent: true, opacity: 0.22, depthWrite: false }));
-      m.position.copy(p).addScaledVector(dir, 0.15 + Math.random() * 0.2);
+    for (let i = 0; i < count + 1; i++) {
+      const m = sprite(puffTex(), 0xd8d4cc, 0.5);
+      const s = 0.18 + Math.random() * 0.12;
+      m.scale.set(s, s, 1);
+      m.position.copy(p).addScaledVector(dir, 0.1 + Math.random() * 0.25);
       this.scene.add(m);
-      this.particles.push({ mesh: m, vel: dir.clone().multiplyScalar(1.2 + Math.random()).add(new THREE.Vector3(0, 0.5, 0)), life: 0.5, max: 0.5, gravity: -0.6, shrink: true });
+      this.particles.push({ mesh: m, vel: dir.clone().multiplyScalar(0.8 + Math.random() * 1.2).add(new THREE.Vector3((Math.random() - 0.5) * 0.4, 0.45, (Math.random() - 0.5) * 0.4)), life: 0.9, max: 0.9, gravity: -0.3, shrink: true, alpha: 0.32, grow: 2.2 });
     }
   }
+
 
   // ------------------------------------------------------------------ events
   private spatial(id: number) {
@@ -847,19 +851,8 @@ export class Game {
     }
   }
 
-  private makeFlash(size: number) {
-    const g = new THREE.Group();
-    const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffd27a).multiplyScalar(3), transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
-    const star = new THREE.Shape();
-    for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2, r = i % 2 ? size * 0.35 : size; if (i) star.lineTo(Math.cos(a) * r, Math.sin(a) * r); else star.moveTo(r, 0); }
-    g.add(new THREE.Mesh(new THREE.ShapeGeometry(star), mat));
-    for (const rot of [0, Math.PI / 2]) {
-      const side = new THREE.Mesh(new THREE.PlaneGeometry(size * 0.9, size * 3.2), mat);
-      side.rotation.set(Math.PI / 2, rot, 0); side.position.z = -size * 1.3; g.add(side);
-    }
-    g.add(new THREE.Mesh(new THREE.SphereGeometry(size * 0.3, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffffff).multiplyScalar(4), fog: false })));
-    return g;
-  }
+  private makeFlash(size: number) { return buildMuzzleFlash(size); }
+
 
   private addHands(gun: THREE.Group, def: WeaponDef) {
     const hand = (f: number, u: number, x: number, ang: [number, number, number]) => {
@@ -967,34 +960,54 @@ export class Game {
 
   private sparks(p: THREE.Vector3, normal: THREE.Vector3, color: number, count = 8) {
     for (let i = 0; i < count; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(i % 3 ? 0xffd08a : color).multiplyScalar(2.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+      const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(i % 3 ? 0xffc070 : color).multiplyScalar(4), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
       const m = new THREE.Mesh(Game.unitBox, mat);
-      m.scale.set(0.022, 0.022, 0.08);
+      m.scale.set(0.01, 0.01, 0.07 + Math.random() * 0.06);
       m.position.copy(p);
       const v = normal.clone().multiplyScalar(2 + Math.random() * 4).add(new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.8, Math.random() - 0.5).multiplyScalar(5));
       m.quaternion.setFromUnitVectors(FWD, v.clone().normalize());
       this.scene.add(m);
-      this.particles.push({ mesh: m, vel: v, life: 0.18 + Math.random() * 0.15, max: 0.3, gravity: 14, shrink: false });
+      this.particles.push({ mesh: m, vel: v, life: 0.16 + Math.random() * 0.16, max: 0.3, gravity: 14, shrink: false });
     }
-    // dust puff
-    const dust = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), new THREE.MeshBasicMaterial({ color: 0xb8b0a0, transparent: true, opacity: 0.45, depthWrite: false }));
-    dust.position.copy(p).addScaledVector(normal, 0.05);
-    this.scene.add(dust);
-    this.particles.push({ mesh: dust, vel: normal.clone().multiplyScalar(0.6), life: 0.45, max: 0.45, gravity: -0.5, shrink: true });
+    // impact flash, then a dust cloud that drifts off the surface
+    const glow = sprite(softTex(), new THREE.Color(0xffc080).multiplyScalar(3), 1, true);
+    glow.scale.set(0.35, 0.35, 1);
+    glow.position.copy(p).addScaledVector(normal, 0.03);
+    this.scene.add(glow);
+    this.particles.push({ mesh: glow, vel: new THREE.Vector3(), life: 0.06, max: 0.06, gravity: 0, shrink: false });
+    for (let i = 0; i < 3; i++) {
+      const dust = sprite(puffTex(), 0xb9b0a0, 0.6);
+      const s = 0.14 + Math.random() * 0.1;
+      dust.scale.set(s, s, 1);
+      dust.position.copy(p).addScaledVector(normal, 0.06);
+      this.scene.add(dust);
+      const v = normal.clone().multiplyScalar(0.5 + Math.random() * 0.9).add(new THREE.Vector3((Math.random() - 0.5) * 0.5, Math.random() * 0.3, (Math.random() - 0.5) * 0.5));
+      this.particles.push({ mesh: dust, vel: v, life: 0.7 + Math.random() * 0.4, max: 1.1, gravity: -0.15, shrink: true, alpha: 0.55, grow: 1.8 });
+    }
   }
 
+
   private bloodPuff(p: THREE.Vector3, color: number, count = 10) {
-    const c = new THREE.Color(color).multiplyScalar(0.8);
+    // cosmetic "hit" burst in the player's color: a soft mist and a spray of droplets
+    const c = new THREE.Color(color).multiplyScalar(0.85);
+    for (let i = 0; i < 2; i++) {
+      const mist = sprite(puffTex(), c, 0.8);
+      mist.scale.set(0.3, 0.3, 1);
+      mist.position.copy(p);
+      this.scene.add(mist);
+      this.particles.push({ mesh: mist, vel: new THREE.Vector3((Math.random() - 0.5), Math.random() * 0.6, (Math.random() - 0.5)), life: 0.45, max: 0.45, gravity: 0, shrink: true, alpha: 0.75, grow: 2.5 });
+    }
     for (let i = 0; i < count; i++) {
-      const m = new THREE.Mesh(Game.unitBox, new THREE.MeshBasicMaterial({ color: c, transparent: true, depthWrite: false }));
-      const s = 0.04 + Math.random() * 0.06;
-      m.scale.set(s, s, s);
+      const m = sprite(softTex(), c, 1);
+      const s = 0.05 + Math.random() * 0.06;
+      m.scale.set(s, s, 1);
       m.position.copy(p);
       const v = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.9, Math.random() - 0.5).multiplyScalar(5);
       this.scene.add(m);
-      this.particles.push({ mesh: m, vel: v, life: 0.35 + Math.random() * 0.3, max: 0.6, gravity: 12, shrink: true });
+      this.particles.push({ mesh: m, vel: v, life: 0.35 + Math.random() * 0.3, max: 0.6, gravity: 12, shrink: true, grow: -1.5 });
     }
   }
+
 
   private updateFx(dt: number) {
     for (let i = this.vmParticles.length - 1; i >= 0; i--) {
@@ -1024,12 +1037,12 @@ export class Game {
       p.vel.y -= p.gravity * dt;
       p.mesh.position.addScaledVector(p.vel, dt);
       const k = Math.max(0, p.life / p.max);
-      const mat = p.mesh.material as THREE.MeshBasicMaterial;
-      mat.opacity = Math.min(1, k * 1.5) * (p.shrink ? 0.9 : 1);
-      if (p.shrink) p.mesh.scale.multiplyScalar(p.gravity < 0 ? 1 + dt * 4 : 1 - dt * 1.5);
+      const mat = p.mesh.material as THREE.MeshBasicMaterial | THREE.SpriteMaterial;
+      mat.opacity = Math.min(1, k * 1.5) * (p.alpha ?? (p.shrink ? 0.9 : 1));
+      if (p.shrink) p.mesh.scale.multiplyScalar(1 + dt * (p.grow ?? (p.gravity < 0 ? 4 : -1.5)));
       if (p.life <= 0) {
         this.scene.remove(p.mesh); mat.dispose();
-        if (p.mesh.geometry !== Game.unitBox) p.mesh.geometry.dispose();
+        if (p.mesh instanceof THREE.Mesh && p.mesh.geometry !== Game.unitBox) p.mesh.geometry.dispose();
         this.particles.splice(i, 1);
       }
     }
