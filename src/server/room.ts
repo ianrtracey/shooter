@@ -98,6 +98,7 @@ export class Room {
         if (p.held && def) {
           const shot = stepWeapon(p.held, inp, def, DT);
           if (shot.fired) this.fire(p, inp, def, shot);
+          if (shot.reloadStarted) this.events.push({ e: 'reload', by: p.id, w: def.id });
         }
         this.tryPickup(p, inp);
         if (p.body.y < -30) this.kill(p, null, false);
@@ -161,7 +162,7 @@ export class Room {
 
   private drop(p: Player) {
     if (!p.held) return;
-    if (p.held.mag + p.held.reserve > 0) this.pickups.push({ id: this.nextPickup++, w: p.held.id, x: p.body.x, y: p.body.y, z: p.body.z, held: { ...p.held, cooldown: 0, reloadT: 0, rp: 0, ry: 0, shots: 0, since: 9 } });
+    if (p.held.mag + p.held.reserve > 0) this.pickups.push({ id: this.nextPickup++, w: p.held.id, x: p.body.x, y: p.body.y, z: p.body.z, held: { ...p.held, cooldown: 0, reloadT: 0, rp: 0, ry: 0, shots: 0, since: 9, reloadMax: 0, reloadEmpty: false } });
     p.held = null;
   }
 

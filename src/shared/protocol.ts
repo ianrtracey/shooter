@@ -32,6 +32,7 @@ export type GameEvent =
   | { e: 'hit'; by: number; to: number; dmg: number; head: boolean }
   | { e: 'kill'; by: number; to: number; w: string | null; head: boolean }
   | { e: 'pickup'; by: number; w: string }
+  | { e: 'reload'; by: number; w: string }
   | { e: 'jump'; by: number }
   | { e: 'land'; by: number; v: number };
 

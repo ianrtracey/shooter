@@ -33,7 +33,13 @@ const schema = z.object({
     headMult: z.number().min(1).default(1.5),
     falloff: z.tuple([z.number(), z.number()]).optional(), // full damage until [0], half at [1]
   }),
-  ammo: z.object({ mag: z.number().int().positive(), reserve: z.number().int().min(0), reload: z.number().positive() }),
+  ammo: z.object({
+    mag: z.number().int().positive(), reserve: z.number().int().min(0),
+    reload: z.number().positive(), // seconds for a reload with a round still chambered (per shell for 'shells')
+    emptyReload: z.number().positive().optional(), // seconds from empty (has to rack); defaults to reload * 1.25
+    // 'mag': swap magazines (faster if a round is still chambered). 'shells': one at a time, fire to interrupt. 'cell': swap a battery.
+    style: z.enum(['mag', 'shells', 'cell']).default('mag'),
+  }),
   handling: z.object({
     moveSpeedMult: z.number().min(0.3).max(1.3).default(1),
     zoomFov: z.number().min(10).max(90).nullable().default(null), // scoped weapons: absolute FOV while aiming

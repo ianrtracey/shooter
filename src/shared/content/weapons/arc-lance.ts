@@ -9,7 +9,7 @@ export default defineWeapon({
   blurb: 'POWER WEAPON  ONE HIT',
   fire: { mode: 'semi', rpm: 45, spread: 0.1, moveSpread: 3, sprayBloom: 0 },
   damage: { base: 150, headMult: 1 },
-  ammo: { mag: 1, reserve: 4, reload: 1.6 },
+  ammo: { mag: 1, reserve: 4, reload: 1.7, style: 'cell' },
   handling: { moveSpeedMult: 0.92, zoomFov: 32, recoil: 3.5, recoilYaw: 0.4, recoilClimb: 1, recover: 10, kick: 1.8, adsSpread: 0.15, airSpread: 1, equip: 0.55 },
   spawn: { weight: 1, rarity: 'power' },
   tracer: 0x35f0e0,
@@ -26,7 +26,7 @@ export default defineWeapon({
     for (const a of [0, 2.09, 4.19]) k.box(0.006, 0.006, 0.07, 'brass', 0.8, 0.05 + Math.cos(a) * 0.024, { x: Math.sin(a) * 0.024 });
     k.profile([[-0.11, 0.088], [0.1, 0.088], [0.145, 0.072], [0.145, 0.028], [0.08, 0.008], [-0.04, 0.0], ['q', -0.1, 0.0, -0.11, 0.03]], 0.054, 'bone');
     k.profile([[-0.09, 0.07], [0.09, 0.07], [0.09, 0.05], [-0.09, 0.05]], 0.058, 'accent', { bevel: 0.002 });
-    k.cylinder(0.022, 0.022, 0.075, CYAN, 0.08, -0.03, { x: 0 }); // vertical cell drawn as a short barrel segment
+    k.cylinder(0.022, 0.022, 0.075, CYAN, 0.08, -0.03, { x: 0, part: 'mag' }); // vertical cell drawn as a short barrel segment
     k.profile([[-0.035, 0.002], [0.005, 0.002], [-0.012, -0.11], ['q', -0.03, -0.122, -0.062, -0.112]], 0.034, 'dark');
     k.profile([[-0.1, 0.084], [-0.39, 0.074], ['q', -0.41, 0.02, -0.4, -0.045], [-0.365, -0.05], [-0.1, 0.02]], 0.034, 'dark', { hole: [[-0.15, 0.062], [-0.35, 0.056], [-0.36, -0.012], [-0.15, 0.036]] });
     k.cylinder(0.021, 0.021, 0.2, 'dark', 0.0, 0.128);

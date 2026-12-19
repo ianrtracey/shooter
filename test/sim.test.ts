@@ -101,4 +101,25 @@ describe('gunplay', async () => {
     expect(shotSpread(rattler, emptyInput(), still, 0)).toBeLessThan(0.3);
     expect(shotSpread(rattler, emptyInput(), running, 0)).toBeGreaterThan(2.5);
   });
+
+  it('empty reloads take longer than tactical ones', () => {
+    const tac = newHeld(rattler); tac.mag = 5;
+    stepWeapon(tac, { ...emptyInput(), reload: true }, rattler, DT);
+    const dry = newHeld(rattler); dry.mag = 0;
+    stepWeapon(dry, emptyInput(), rattler, DT);
+    expect(dry.reloadMax).toBeGreaterThan(tac.reloadMax);
+    expect(dry.reloadEmpty).toBe(true);
+  });
+
+  it('shotgun loads shell by shell and firing interrupts it', () => {
+    const can = WEAPON_BY_ID['scattercan'];
+    const h = newHeld(can); h.mag = 0;
+    let t = 0;
+    while (h.mag < 1 && t++ < 200) stepWeapon(h, emptyInput(), can, DT);
+    expect(h.mag).toBe(1);
+    expect(h.reloadT).toBeGreaterThan(0); // still loading the second shell
+    const r = stepWeapon(h, { ...emptyInput(), fire: true }, can, DT);
+    expect(h.reloadT).toBe(0);
+    expect(r.fired).toBe(true);
+  });
 });

@@ -57,6 +57,9 @@ export interface Held {
   shots: number;
   /** Seconds since the last shot. */
   since: number;
+  /** Total length of the reload in progress (seconds), and whether it started from empty. */
+  reloadMax: number;
+  reloadEmpty: boolean;
 }
 
 /** Simulation parameters a map twist can change. */

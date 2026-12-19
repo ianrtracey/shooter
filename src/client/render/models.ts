@@ -1,6 +1,6 @@
 /** three.js implementations of the content model kits (guns and characters). */
 import * as THREE from 'three';
-import type { CharacterKit, Mat, ModelKit, Pivot, Pt } from '../../shared/content/kit';
+import type { CharacterKit, Mat, ModelKit, Part, Pivot, Pt } from '../../shared/content/kit';
 import type { WeaponDef } from '../../shared/content/weapon';
 import type { CharacterDef } from '../../shared/content/character';
 import { makeTexture } from './textures';
@@ -44,10 +44,13 @@ function tracePath(p: THREE.Path, pts: Pt[]) {
 /** Build a gun model. Forward is -Z, so it points where the holder faces. */
 export function buildGun(def: WeaponDef): THREE.Group {
   const g = new THREE.Group();
-  const add = (geo: THREE.BufferGeometry, mat: Mat, x: number, u: number, f: number) => {
+  // moving parts get their own groups so the viewmodel can animate them (mag on reload, slide / bolt on fire)
+  const parts: Partial<Record<Part, THREE.Group>> = {};
+  const parent = (part?: Part) => { if (!part) return g; if (!parts[part]) { parts[part] = new THREE.Group(); parts[part]!.name = part; g.add(parts[part]!); } return parts[part]!; };
+  const add = (geo: THREE.BufferGeometry, mat: Mat, x: number, u: number, f: number, part?: Part) => {
     const mesh = new THREE.Mesh(geo, resolveMat(mat));
     mesh.position.set(x, u, -f);
-    g.add(mesh);
+    parent(part).add(mesh);
     return mesh;
   };
   const kit: ModelKit = {
@@ -57,20 +60,21 @@ export function buildGun(def: WeaponDef): THREE.Group {
       const bevel = o.bevel ?? 0.005, d = Math.max(0.001, t - 2 * bevel);
       const geo = new THREE.ExtrudeGeometry(sh, { depth: d, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 8 });
       geo.translate(0, 0, -d / 2); geo.rotateY(Math.PI / 2);
-      const mesh = new THREE.Mesh(geo, resolveMat(mat)); mesh.position.x = o.x ?? 0; g.add(mesh);
+      const mesh = new THREE.Mesh(geo, resolveMat(mat)); mesh.position.x = o.x ?? 0; parent(o.part).add(mesh);
     },
     cylinder(rf, rb, len, mat, f, u, o = {}) {
       const geo = new THREE.CylinderGeometry(rf, rb, len, o.segments ?? 12); geo.rotateX(-Math.PI / 2);
-      add(geo, mat, o.x ?? 0, u, f);
+      add(geo, mat, o.x ?? 0, u, f, o.part);
     },
     box(w, h, d, mat, f, u, o = {}) {
-      const m = add(new THREE.BoxGeometry(w, h, d), mat, o.x ?? 0, u, f);
+      const m = add(new THREE.BoxGeometry(w, h, d), mat, o.x ?? 0, u, f, o.part);
       m.rotation.set(o.rotX ?? 0, o.rotY ?? 0, o.rotZ ?? 0);
     },
     ring(radius, tube, mat, f, u) { add(new THREE.TorusGeometry(radius, tube, 6, 12), mat, 0, u, f); },
   };
   def.model(kit);
   g.userData.tip = def.view.tip;
+  g.userData.parts = parts;
   return g;
 }
 

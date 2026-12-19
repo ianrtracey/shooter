@@ -95,7 +95,7 @@ function tone(dest: AudioNode, t0: number, type: OscillatorType, f0: number, f1:
  * thump, all saturated together; then mechanism clicks, a slapback echo and
  * the room reverb. Far away shots lose the top end and the transient.
  */
-export function gunshot(s: WeaponDef['sfx'], dist = 0, pan = 0) {
+export function gunshot(s: WeaponDef['sfx'], dist = 0, pan = 0, lowAmmo = 0) {
   if (!ctx) return;
   const c = ctx, t = c.currentTime, v = s.volume, d = out(dist, pan, s.tail, 0.85);
   const near = Math.max(0, 1 - dist / 30);
@@ -122,6 +122,8 @@ export function gunshot(s: WeaponDef['sfx'], dist = 0, pan = 0) {
     noiseBurst(d, t + 0.05 + Math.random() * 0.01, 'bandpass', 2800, 2300, 9, 0.32 * s.mech * v, 0.0005, 0.03);
     tone(d, t + 0.05, 'square', 1900, 1500, 0.02, 0.05 * s.mech * v, 0.0005, 0.025);
   }
+  // last rounds in the mag: a hollow, higher ring from the mechanism, so you hear you're running dry
+  if (lowAmmo > 0 && dist === 0) tone(d, t + 0.01, 'sine', 3800 + lowAmmo * 900, 3700, 0.05, 0.12 * lowAmmo, 0.0005, 0.09);
   // energy weapons
   if (s.zap > 0) {
     tone(d, t, 'sawtooth', 2400, 160, 0.32, 0.18 * s.zap * v, 0.004, 0.4);
@@ -129,13 +131,25 @@ export function gunshot(s: WeaponDef['sfx'], dist = 0, pan = 0) {
   }
 }
 
-/** A bullet hitting the world at a distance. Concrete thwack, sometimes a ricochet. */
-export function impact(dist: number, pan: number, big = 1) {
+/** A bullet hitting the world. Concrete cracks and kicks up grit, metal clangs, wood thunks; sometimes a ricochet. */
+export function impact(dist: number, pan: number, surface: Surface = 'concrete') {
   if (!ctx) return;
-  const t = ctx.currentTime, d = out(dist, pan, 0.15, 0.4 * big);
-  noiseBurst(d, t, 'bandpass', 2400 + Math.random() * 1500, 1200, 1.4, 0.9, 0.0005, 0.03);
-  noiseBurst(d, t, 'lowpass', 900, 180, 1, 0.6, 0.001, 0.07);
-  if (Math.random() < 0.18 && dist < 30) tone(d, t + 0.01, 'sine', 3600 + Math.random() * 1500, 1600 + Math.random() * 500, 0.22, 0.09, 0.005, 0.24);
+  const t = ctx.currentTime, d = out(dist, pan, 0.15, 0.42);
+  if (surface === 'metal') {
+    noiseBurst(d, t, 'highpass', 3000, 2500, 0.7, 0.8, 0.0004, 0.02);
+    const f = 1500 + Math.random() * 900;
+    tone(d, t, 'triangle', f, f * 0.97, 0.2, 0.3, 0.0005, 0.28);
+    tone(d, t, 'sine', f * 2.76, f * 2.7, 0.2, 0.15, 0.0005, 0.18);
+  } else if (surface === 'wood') {
+    noiseBurst(d, t, 'lowpass', 1600, 300, 1, 1, 0.0005, 0.06);
+    tone(d, t, 'sine', 260, 150, 0.05, 0.5, 0.0005, 0.07);
+    noiseBurst(d, t + 0.01, 'bandpass', 3000, 2000, 2, 0.3, 0.001, 0.05); // splinters
+  } else {
+    noiseBurst(d, t, 'bandpass', 2400 + Math.random() * 1500, 1200, 1.4, 0.9, 0.0005, 0.03);
+    noiseBurst(d, t, 'lowpass', 900, 180, 1, 0.6, 0.001, 0.07);
+    noiseBurst(d, t + 0.02, 'highpass', 4000, 3000, 0.5, 0.15, 0.01, 0.12); // debris
+  }
+  if (Math.random() < (surface === 'metal' ? 0.35 : 0.15) && dist < 30) tone(d, t + 0.01, 'sine', 3600 + Math.random() * 1500, 1600 + Math.random() * 500, 0.22, 0.09, 0.005, 0.24);
 }
 
 /** A bullet passing close to your head. */
@@ -157,34 +171,38 @@ export function shells(count = 1) {
   }
 }
 
-type Named = 'jump' | 'land' | 'step' | 'slide' | 'hit' | 'head' | 'kill' | 'hurt' | 'pickup' | 'empty' | 'reload' | 'tick' | 'go' | 'death';
+type Named = 'jump' | 'land' | 'step' | 'slide' | 'hit' | 'head' | 'kill' | 'hurt' | 'pickup' | 'empty' | 'reload' | 'tick' | 'go' | 'death' | 'equip' | 'aim' | 'roundWin' | 'roundLose';
 
 /** Named game sounds. */
 export function play(name: Named, dist = 0, pan = 0, intensity = 1) {
   if (!ctx) return;
   const t = ctx.currentTime;
   switch (name) {
-    case 'step': {
-      const d = out(dist, pan, 0.05, 0.35 * intensity);
-      noiseBurst(d, t, 'lowpass', 900 + Math.random() * 300, 200, 1, 0.8, 0.004, 0.07);
-      noiseBurst(d, t, 'bandpass', 3000, 2500, 2, 0.12, 0.002, 0.03);
-      break;
-    }
+    case 'step': footstep('concrete', 'run', dist, pan, intensity); break;
     case 'jump': {
-      const d = out(dist, pan, 0.05, 0.4);
-      noiseBurst(d, t, 'bandpass', 500, 1400, 1.2, 0.35, 0.03, 0.14);
-      noiseBurst(d, t, 'lowpass', 700, 200, 1, 0.5, 0.003, 0.06);
+      // push-off scuff plus a cloth and gear whoosh
+      const d = out(dist, pan, 0.05, 0.45);
+      noiseBurst(d, t, 'bandpass', 1800, 900, 1.5, 0.45, 0.002, 0.05);
+      noiseBurst(d, t + 0.02, 'bandpass', 600, 1600, 1.1, 0.4, 0.04, 0.16);
+      gear(d, t + 0.03, 0.35);
       break;
     }
     case 'land': {
-      const d = out(dist, pan, 0.1, 0.5 * Math.min(1.5, intensity));
-      noiseBurst(d, t, 'lowpass', 700, 120, 1, 1, 0.003, 0.14);
-      tone(d, t, 'sine', 110, 50, 0.1, 0.6, 0.003, 0.12);
+      // weight hitting the floor; hard landings rattle your kit
+      const k = Math.min(1.6, intensity);
+      const d = out(dist, pan, 0.12, 0.55 * k);
+      noiseBurst(d, t, 'lowpass', 900, 120, 1, 1, 0.002, 0.12 + 0.06 * k);
+      tone(d, t, 'sine', 120, 45, 0.12, 0.9, 0.002, 0.16);
+      noiseBurst(d, t + 0.01, 'bandpass', 2600, 1800, 2, 0.35, 0.001, 0.04);
+      if (k > 0.7) gear(d, t + 0.04, 0.5 * k);
       break;
     }
     case 'slide': {
-      const d = out(dist, pan, 0.05, 0.3);
-      noiseBurst(d, t, 'bandpass', 1800, 700, 0.8, 0.6, 0.03, 0.55);
+      // knee-slide: a long friction scrape that fades out over the slide
+      const d = out(dist, pan, 0.06, 0.38);
+      noiseBurst(d, t, 'bandpass', 2200, 600, 0.9, 0.7, 0.03, 0.8);
+      noiseBurst(d, t, 'lowpass', 500, 150, 1, 0.5, 0.02, 0.6);
+      gear(d, t, 0.4);
       break;
     }
     case 'hit': {
@@ -235,15 +253,40 @@ export function play(name: Named, dist = 0, pan = 0, intensity = 1) {
       break;
     }
     case 'empty': {
-      const d = out(0, 0, 0.05, 0.4);
-      noiseBurst(d, t, 'bandpass', 3500, 3000, 8, 0.7, 0.001, 0.025);
+      // dry fire: trigger reset and a hollow hammer click
+      const d = out(0, 0, 0.04, 0.5);
+      noiseBurst(d, t, 'bandpass', 3800, 3300, 9, 0.8, 0.0005, 0.018);
+      tone(d, t, 'square', 2200, 1800, 0.01, 0.06, 0.0005, 0.02);
+      noiseBurst(d, t + 0.03, 'bandpass', 1700, 1500, 6, 0.4, 0.0005, 0.02);
       break;
     }
     case 'reload': {
-      const d = out(dist, pan, 0.08, 0.45);
-      noiseBurst(d, t + 0.1, 'bandpass', 1600, 1400, 4, 0.6, 0.002, 0.05); // mag out
-      noiseBurst(d, t + 0.55 * intensity, 'bandpass', 2400, 2100, 5, 0.7, 0.002, 0.05); // mag in
-      noiseBurst(d, t + 0.85 * intensity, 'bandpass', 3400, 3000, 6, 0.6, 0.001, 0.04); // rack
+      // remote players reloading: a generic mag swap, positioned
+      const d = out(dist, pan, 0.08, 0.6);
+      mech(d, t + 0.15, 'magOut'); mech(d, t + 0.75 * intensity, 'magIn'); mech(d, t + 1.05 * intensity, 'rack');
+      break;
+    }
+    case 'equip': {
+      const d = out(0, 0, 0.05, 0.5);
+      gear(d, t, 0.6);
+      mech(d, t + 0.12, 'rack');
+      break;
+    }
+    case 'aim': {
+      const d = out(0, 0, 0.02, 0.3);
+      noiseBurst(d, t, 'bandpass', 1400, 2200, 1.2, 0.4, 0.02, 0.09);
+      noiseBurst(d, t + 0.05, 'bandpass', 3500, 3000, 5, 0.15, 0.001, 0.02);
+      break;
+    }
+    case 'roundWin': {
+      const d = out(0, 0, 0.35, 0.4);
+      for (const [f, dt] of [[523, 0], [659, 0.09], [784, 0.18], [1047, 0.27]] as const) tone(d, t + dt, 'triangle', f, f, 0.1, 0.45, 0.004, 0.5);
+      tone(d, t, 'sine', 90, 50, 0.3, 0.6, 0.005, 0.5);
+      break;
+    }
+    case 'roundLose': {
+      const d = out(0, 0, 0.35, 0.4);
+      for (const [f, dt] of [[392, 0], [330, 0.14], [262, 0.28]] as const) tone(d, t + dt, 'triangle', f, f * 0.98, 0.3, 0.4, 0.006, 0.55);
       break;
     }
     case 'tick': {
@@ -257,4 +300,125 @@ export function play(name: Named, dist = 0, pan = 0, intensity = 1) {
       break;
     }
   }
+}
+
+// ------------------------------------------------------------------ movement and gear
+
+export type Surface = 'concrete' | 'metal' | 'wood';
+export type Gait = 'walk' | 'run' | 'sprint' | 'crouch';
+
+/** Gear and cloth rattle (straps, mags on the vest). */
+function gear(d: AudioNode, t: number, amt: number) {
+  noiseBurst(d, t, 'bandpass', 900 + Math.random() * 300, 1400, 0.9, 0.3 * amt, 0.02, 0.1);
+  for (let i = 0; i < 2; i++) noiseBurst(d, t + 0.015 + i * (0.03 + Math.random() * 0.03), 'bandpass', 3800 + Math.random() * 2000, 3400, 7, 0.12 * amt, 0.0005, 0.02);
+}
+
+/**
+ * One footstep: heel strike then toe roll, shaped by the floor and how fast you move.
+ * Enemy footsteps go through here too, so they are loud and positional, like in CS.
+ */
+export function footstep(surface: Surface, gait: Gait, dist = 0, pan = 0, intensity = 1) {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  const loud = { walk: 0.45, run: 0.75, sprint: 1, crouch: 0.22 }[gait] * intensity;
+  const d = out(dist, pan, surface === 'metal' ? 0.2 : 0.07, 0.5 * loud);
+  const p = 0.9 + Math.random() * 0.2;
+  if (surface === 'metal') {
+    noiseBurst(d, t, 'lowpass', 1400 * p, 300, 1, 0.8, 0.001, 0.06);
+    tone(d, t, 'triangle', 410 * p, 380 * p, 0.1, 0.25, 0.001, 0.16);
+    tone(d, t, 'sine', 1230 * p, 1200 * p, 0.1, 0.12, 0.001, 0.12);
+    noiseBurst(d, t + 0.05, 'bandpass', 3000 * p, 2600, 3, 0.25, 0.001, 0.03);
+  } else if (surface === 'wood') {
+    noiseBurst(d, t, 'lowpass', 900 * p, 180, 1, 0.9, 0.001, 0.07);
+    tone(d, t, 'sine', 190 * p, 120, 0.06, 0.45, 0.001, 0.09);
+    noiseBurst(d, t + 0.045, 'bandpass', 1500 * p, 1200, 4, 0.3, 0.001, 0.03);
+  } else {
+    noiseBurst(d, t, 'lowpass', 1100 * p, 200, 1, 0.9, 0.001, 0.06);
+    noiseBurst(d, t + 0.04 + Math.random() * 0.01, 'bandpass', 3200 * p, 2400, 2, 0.3, 0.001, 0.035); // grit under the toe
+  }
+  if (gait === 'sprint' && dist < 30) gear(d, t + 0.02, 0.6);
+}
+
+// ------------------------------------------------------------------ weapon mechanics
+
+export type MechSound = 'magOut' | 'magIn' | 'rack' | 'boltBack' | 'boltFwd' | 'slideRelease' | 'shellIn' | 'pump' | 'cellOut' | 'cellIn' | 'charge' | 'draw';
+
+/** Metallic mechanism layer: a sharp click, a body clack and a short metal ring. */
+function clack(d: AudioNode, t: number, f: number, body: number, ring: number, peak = 1) {
+  noiseBurst(d, t, 'bandpass', f, f * 0.85, 6, 0.9 * peak, 0.0005, 0.02);
+  noiseBurst(d, t + 0.002, 'lowpass', body, body * 0.4, 1, 0.6 * peak, 0.001, 0.05);
+  if (ring) tone(d, t, 'sine', ring, ring * 0.99, 0.1, 0.08 * peak, 0.001, 0.12);
+}
+
+function mech(d: AudioNode, t: number, kind: MechSound) {
+  switch (kind) {
+    case 'magOut': noiseBurst(d, t, 'bandpass', 2000, 1400, 3, 0.5, 0.001, 0.04); noiseBurst(d, t + 0.02, 'bandpass', 900, 600, 1.2, 0.35, 0.01, 0.12); break;
+    case 'magIn': clack(d, t, 2600, 1200, 3100, 1.1); clack(d, t + 0.045, 3400, 1500, 0, 0.6); break;
+    case 'rack': clack(d, t, 3000, 1400, 2400, 0.8); clack(d, t + 0.11, 2400, 1700, 3600, 1.1); break;
+    case 'boltBack': clack(d, t, 2800, 1300, 2200, 0.8); break;
+    case 'boltFwd': case 'slideRelease': clack(d, t, 2300, 1800, 3400, 1.2); break;
+    case 'shellIn': clack(d, t, 1600, 700, 0, 0.8); noiseBurst(d, t + 0.03, 'bandpass', 2600, 2200, 4, 0.3, 0.001, 0.03); break;
+    case 'pump': noiseBurst(d, t, 'bandpass', 1300, 900, 2, 0.7, 0.002, 0.06); clack(d, t + 0.05, 2100, 900, 1800, 1); noiseBurst(d, t + 0.16, 'bandpass', 1500, 1100, 2, 0.6, 0.002, 0.05); clack(d, t + 0.2, 2600, 1200, 2600, 1.2); break;
+    case 'cellOut': tone(d, t, 'sine', 900, 300, 0.2, 0.2, 0.005, 0.22); noiseBurst(d, t, 'bandpass', 2400, 1800, 3, 0.4, 0.001, 0.05); break;
+    case 'cellIn': clack(d, t, 2200, 1000, 0, 1); tone(d, t + 0.02, 'square', 140, 140, 0.1, 0.05, 0.002, 0.06); break;
+    case 'charge': tone(d, t, 'sawtooth', 180, 1500, 0.55, 0.08, 0.02, 0.6); tone(d, t, 'sine', 400, 2600, 0.55, 0.16, 0.02, 0.6); tone(d, t + 0.58, 'sine', 2600, 2600, 0.1, 0.12, 0.002, 0.2); break;
+    case 'draw': gear(d, t, 0.6); clack(d, t + 0.1, 2800, 1300, 0, 0.6); break;
+  }
+}
+
+/** Weapon mechanism sound for your own gun (reload steps, slide, pump). */
+export function mechanism(kind: MechSound, dist = 0, pan = 0, gain = 1) {
+  if (!ctx) return;
+  mech(out(dist, pan, 0.06, 0.55 * gain), ctx.currentTime, kind);
+}
+
+// ------------------------------------------------------------------ loops
+
+interface Loop { src: AudioBufferSourceNode; gain: GainNode; filter: BiquadFilterNode }
+let wind: Loop | null = null, slideLoop: Loop | null = null, amb: Loop | null = null, ambHum: OscillatorNode | null = null, ambGain: GainNode | null = null;
+
+function loop(type: BiquadFilterType, f: number, q: number): Loop {
+  const c = ctx!;
+  const src = c.createBufferSource(); src.buffer = noise; src.loop = true;
+  const filter = c.createBiquadFilter(); filter.type = type; filter.frequency.value = f; filter.Q.value = q;
+  const gain = c.createGain(); gain.gain.value = 0;
+  src.connect(filter).connect(gain).connect(master);
+  src.start();
+  return { src, gain, filter };
+}
+
+/**
+ * Continuous sounds, updated every frame: wind rushing past at speed or in the air,
+ * the scrape of a slide, the map's room tone, and a heartbeat when you're nearly dead.
+ */
+let beatT = 0;
+export function updateLoops(dt: number, s: { speed: number; air: boolean; sliding: boolean; hp: number; alive: boolean; night: boolean }) {
+  if (!ctx || ctx.state !== 'running') return;
+  wind ??= loop('bandpass', 600, 0.6);
+  slideLoop ??= loop('bandpass', 1600, 0.8);
+  if (!amb) {
+    amb = loop('lowpass', 400, 0.5);
+    ambGain = ctx.createGain(); ambGain.gain.value = 0; ambGain.connect(master);
+    ambHum = ctx.createOscillator(); ambHum.type = 'sine'; ambHum.frequency.value = 58; ambHum.connect(ambGain); ambHum.start();
+  }
+  const t = ctx.currentTime, tc = 0.08;
+  const w = s.alive ? Math.max(0, Math.min(1, (s.speed - 8) / 10)) * 0.12 + (s.air ? 0.03 : 0) : 0;
+  wind.gain.gain.setTargetAtTime(w, t, tc);
+  wind.filter.frequency.setTargetAtTime(500 + s.speed * 60, t, tc);
+  slideLoop.gain.gain.setTargetAtTime(s.sliding && s.alive ? 0.1 * Math.min(1, s.speed / 10) : 0, t, 0.05);
+  slideLoop.filter.frequency.setTargetAtTime(900 + s.speed * 120, t, 0.05);
+  // room tone: a little wind outside by day, electrical hum of sodium lamps at night
+  amb.gain.gain.setTargetAtTime(s.night ? 0.03 : 0.045, t, 0.5);
+  amb.filter.frequency.setTargetAtTime(s.night ? 260 : 520, t, 0.5);
+  ambGain!.gain.setTargetAtTime(s.night ? 0.012 : 0, t, 0.5);
+  // heartbeat under 35 hp, faster the closer to death
+  if (s.alive && s.hp > 0 && s.hp < 35) {
+    beatT -= dt;
+    if (beatT <= 0) {
+      beatT = 0.55 + (s.hp / 35) * 0.45;
+      const d = out(0, 0, 0, 0.6 * (1 - s.hp / 50));
+      tone(d, t, 'sine', 70, 45, 0.08, 1, 0.005, 0.12);
+      tone(d, t + 0.16, 'sine', 62, 40, 0.08, 0.7, 0.005, 0.12);
+    }
+  } else beatT = 0;
 }

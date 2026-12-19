@@ -5,7 +5,7 @@ import { dirFromAngles, type Vec3 } from './math';
 import { rayBox } from './world';
 import { MOVE } from './content/movement';
 
-export const newHeld = (w: WeaponDef): Held => ({ id: w.id, mag: w.ammo.mag, reserve: w.ammo.reserve, cooldown: 0, reloadT: 0, fireHeld: false, rp: 0, ry: 0, shots: 0, since: 9 });
+export const newHeld = (w: WeaponDef): Held => ({ id: w.id, mag: w.ammo.mag, reserve: w.ammo.reserve, cooldown: 0, reloadT: 0, fireHeld: false, rp: 0, ry: 0, shots: 0, since: 9, reloadMax: 0, reloadEmpty: false });
 
 const DEG = Math.PI / 180;
 
@@ -36,7 +36,7 @@ export function recoilKick(def: WeaponDef, n: number): { up: number; side: numbe
 /** Delay after a shot before aim starts recovering. */
 const recoverDelay = (def: WeaponDef) => Math.min(0.25, 60 / def.fire.rpm + 0.03);
 
-export interface ShotInfo { fired: boolean; reloaded: boolean; rp: number; ry: number; shots: number }
+export interface ShotInfo { fired: boolean; reloaded: boolean; reloadStarted: boolean; rp: number; ry: number; shots: number }
 
 /** Advance weapon timers and recoil; reports the aim offset the shot (if any) leaves with. */
 export function stepWeapon(h: Held, inp: Input, def: WeaponDef, dt: number): ShotInfo {
@@ -54,14 +54,30 @@ export function stepWeapon(h: Held, inp: Input, def: WeaponDef, dt: number): Sho
     }
     h.shots = Math.max(0, h.shots - dt * 7);
   }
+  const a = def.ammo;
+  const cap = a.mag;
+  let reloadStarted = false;
   if (h.reloadT > 0) {
-    h.reloadT -= dt;
-    if (h.reloadT <= 0) {
-      const take = Math.min(def.ammo.mag - h.mag, h.reserve);
-      h.mag += take; h.reserve -= take; h.reloadT = 0; reloaded = true;
+    // shotguns: pulling the trigger stops loading shells (if there is one to fire)
+    if (a.style === 'shells' && inp.fire && !h.fireHeld && h.mag > 0) { h.reloadT = 0; h.reloadMax = 0; }
+    else {
+      h.reloadT -= dt;
+      if (h.reloadT <= 0) {
+        if (a.style === 'shells') {
+          if (h.reserve > 0 && h.mag < a.mag) { h.mag++; h.reserve--; }
+          reloaded = true;
+          if (h.mag < a.mag && h.reserve > 0) { h.reloadT = a.reload; h.reloadMax = a.reload; } else { h.reloadT = 0; h.reloadMax = 0; }
+        } else {
+          const take = Math.min(cap - h.mag, h.reserve);
+          h.mag += take; h.reserve -= take; h.reloadT = 0; h.reloadMax = 0; reloaded = true;
+        }
+      }
     }
-  } else if ((inp.reload && h.mag < def.ammo.mag && h.reserve > 0) || (h.mag === 0 && h.reserve > 0 && h.cooldown <= 0)) {
-    h.reloadT = def.ammo.reload;
+  } else if ((inp.reload && h.mag < cap && h.reserve > 0) || (h.mag === 0 && h.reserve > 0 && h.cooldown <= 0)) {
+    h.reloadEmpty = h.mag === 0;
+    h.reloadT = a.style === 'shells' ? a.reload + (h.reloadEmpty ? 0.25 : 0.1) : h.reloadEmpty ? (a.emptyReload ?? a.reload * 1.25) : a.reload;
+    h.reloadMax = h.reloadT;
+    reloadStarted = true;
   }
   const rp = h.rp, ry = h.ry, shots = h.shots;
   const trigger = inp.fire && (def.fire.mode === 'auto' || !h.fireHeld);
@@ -74,7 +90,7 @@ export function stepWeapon(h: Held, inp: Input, def: WeaponDef, dt: number): Sho
     h.shots += 1; h.since = 0;
   }
   h.fireHeld = inp.fire;
-  return { fired, reloaded, rp, ry, shots };
+  return { fired, reloaded, reloadStarted, rp, ry, shots };
 }
 
 /** Spread cone (degrees) for a shot: accurate standing still, worse moving, in the air and while spraying. */

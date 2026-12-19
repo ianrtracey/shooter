@@ -23,13 +23,24 @@ import { buildArena, type Arena } from './render/arena';
 import { buildCharacter, buildGun, resolveMat, type CharacterRig } from './render/models';
 import { Controls, settings, isTouch } from './input';
 import { TouchControls } from './touch';
-import { initAudio, play, gunshot, impact, whiz, shells } from './audio';
+import { initAudio, play, gunshot, impact, whiz, shells, footstep, mechanism, updateLoops, type Surface, type Gait, type MechSound } from './audio';
 import { Hud } from './hud';
 
 const $menuOpen = () => document.getElementById('menu')?.hidden === false;
 const INTERP_TICKS = 6; // render other players 100 ms in the past
 const CHARACTER = CHARACTERS[0];
 const STEP_DIST = 2.4; // meters between footsteps at run speed
+const smoothstep = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+/**
+ * Reload choreography, keyed to reload progress 0..1. Each style lists its sound cues;
+ * the viewmodel pose for any moment comes from reloadPose().
+ */
+const RELOAD_CUES: Record<'mag' | 'shells' | 'cell', { at: number; s: MechSound; emptyOnly?: boolean; kick?: number }[]> = {
+  mag: [{ at: 0.16, s: 'magOut' }, { at: 0.6, s: 'magIn', kick: 1 }, { at: 0.8, s: 'slideRelease', emptyOnly: true, kick: 0.7 }],
+  shells: [{ at: 0.62, s: 'shellIn', kick: 0.5 }],
+  cell: [{ at: 0.16, s: 'cellOut' }, { at: 0.58, s: 'cellIn', kick: 1 }, { at: 0.66, s: 'charge' }],
+};
 const UP = new THREE.Vector3(0, 1, 0);
 const FWD = new THREE.Vector3(0, 0, 1);
 const DEG = Math.PI / 180;
@@ -107,6 +118,11 @@ export class Game {
   private fovKick = 0;
   private roll = 0;
   private stepAcc = 0;
+  private cycleT = 9; // seconds since your last shot (drives slide / bolt / pump animation)
+  private reloadP = -1; // reload progress last frame, for firing sound cues once
+  private wasReloading = false;
+  private wasAiming = false;
+  private pumpPending = false;
   private hurtFlash = 0;
   private acc = 0;
   private last = performance.now();
@@ -256,8 +272,9 @@ export class Game {
       // footsteps
       if (this.body.onGround && this.body.slideT <= 0) {
         this.stepAcc += Math.hypot(this.body.x - x0, this.body.z - z0);
-        const stride = this.body.crouched ? STEP_DIST * 0.7 : STEP_DIST;
-        if (this.stepAcc > stride) { this.stepAcc = 0; play('step', 0, 0, this.body.crouched ? 0.4 : 1); }
+        const g = this.gait(Math.hypot(this.body.vx, this.body.vz), this.body.crouched);
+        const stride = { walk: 1.7, run: STEP_DIST, sprint: 3.0, crouch: 1.5 }[g];
+        if (this.stepAcc > stride) { this.stepAcc = 0; footstep(this.surfaceAt(this.body.x, this.body.y, this.body.z), g, 0, 0, 0.8); }
       }
     }
     if (this.held && def) {
@@ -271,12 +288,15 @@ export class Game {
         def.hooks?.onFire?.(self, dirFromAngles(inp.yaw, inp.pitch));
         if (live) this.localFire(def, inp, shot);
       } else if (live && inp.fire && !this.held.fireHeld && this.held.mag === 0 && this.held.reloadT <= 0) play('empty');
-      if (live && before <= 0 && this.held.reloadT > 0) play('reload', 0, 0, def.ammo.reload / 1.4);
+      void before;
     }
   }
 
   private localFire(def: WeaponDef, inp: Input, shot: ShotInfo) {
-    gunshot(def.sfx);
+    const left = this.held?.mag ?? 0, lowAt = Math.max(2, Math.ceil(def.ammo.mag * 0.2));
+    gunshot(def.sfx, 0, 0, def.ammo.mag > 3 && left < lowAt ? 1 - left / lowAt : 0);
+    this.cycleT = 0;
+    this.pumpPending = def.ammo.style === 'shells';
     // the real recoil lives in the shared sim (held.rp / held.ry, bullets follow it); this is the cosmetic punch on top
     const kick = def.handling.kick * (inp.alt ? 0.65 : 1);
     const r = def.handling.recoil;
@@ -331,7 +351,7 @@ export class Game {
     this.decal(p, n);
     if (sound) {
       const dx = p.x - this.camera.position.x, dz = p.z - this.camera.position.z, dist = Math.hypot(dx, dz), ry = this.camera.rotation.y;
-      impact(dist, dist > 0.1 ? (dx * Math.cos(ry) - dz * Math.sin(ry)) / dist : 0);
+      impact(dist, dist > 0.1 ? (dx * Math.cos(ry) - dz * Math.sin(ry)) / dist : 0, this.surfaceAt(p.x - n.x * 0.05, p.y - n.y * 0.05, p.z - n.z * 0.05, true));
     }
   }
 
@@ -464,6 +484,9 @@ export class Game {
       if (e.to === me) { this.spectate = e.by; play('death'); }
       const s = this.latest(e.to);
       if (s && e.to !== me) this.bloodPuff(new THREE.Vector3(s.x, s.y + 1.1, s.z), col(e.to), 26);
+    } else if (e.e === 'reload' && e.by !== me) {
+      const sp = this.spatial(e.by);
+      play('reload', sp.dist, sp.pan, (WEAPON_BY_ID[e.w]?.ammo.reload ?? 1.6) / 1.6);
     } else if (e.e === 'pickup') {
       if (e.by === me) play('pickup');
       else { const sp = this.spatial(e.by); play('pickup', sp.dist, sp.pan); }
@@ -575,6 +598,8 @@ export class Game {
     const aimWanted = this.alive && !!def && this.controls.mouse.has(2) && (this.held?.reloadT ?? 0) <= 0 && this.equipT <= 0;
     const aimTime = def ? 0.12 + (1 - Math.min(1, def.handling.moveSpeedMult)) * 1.2 + (def.handling.zoomFov ? 0.1 : 0) : 0.1;
     this.aim = Math.max(0, Math.min(1, this.aim + (aimWanted ? 1 : -1) * dt / aimTime));
+    if (aimWanted && !this.wasAiming) play('aim');
+    this.wasAiming = aimWanted;
     const aimE = this.aim * this.aim * (3 - 2 * this.aim);
     const zoomFov = def?.handling.zoomFov ?? settings.fov / (def?.handling.adsZoom ?? 1);
     this.controls.sensScale = lerp(1, zoomFov / settings.fov, aimE);
@@ -643,6 +668,7 @@ export class Game {
     this.hurtFlash = Math.max(0, this.hurtFlash - dt * 1.6);
     this.retro.setFlash(0.75, 0.04, 0.03, this.hurtFlash * 0.55);
     const scoped = !!def?.handling.zoomFov && aimE > 0.85;
+    updateLoops(dt, { speed, air: !this.body.onGround, sliding, hp: this.hp, alive: this.alive, night: this.map?.mood === 'sodium-night' });
     this.retro.adapt(dt);
     this.retro.render(this.scene, this.camera, this.alive && !scoped ? this.vmScene : undefined, this.vmCam);
     this.updateHud(def, aimE, scoped, speed);
@@ -669,8 +695,14 @@ export class Game {
         holder.userData.pivot = pivot;
         holder.userData.equipMax = d.handling.equip;
         holder.position.set(d.view.pos[0], d.view.pos[1] - 0.3, d.view.pos[2]);
+        const parts = gun.userData.parts as Record<string, THREE.Group>;
+        holder.userData.gun = gun;
+        holder.userData.mag = parts.mag ?? null;
+        holder.userData.slide = parts.slide ?? null;
         this.viewmodel = holder;
         this.vmScene.add(holder);
+        mechanism('draw');
+        this.reloadP = -1; this.wasReloading = false; this.cycleT = 9;
         this.equipT = Math.max(this.equipT, d.handling.equip);
       }
     }
@@ -699,8 +731,9 @@ export class Game {
     const swayAmt = 1 - aimE * 0.8;
 
     // reload and equip
-    const reload = this.held && this.held.reloadT > 0 ? 1 - this.held.reloadT / def.ammo.reload : -1;
-    const reloadCurve = reload >= 0 ? Math.sin(Math.min(1, reload) * Math.PI) : 0;
+    const rl = this.reloadAnim(def, dt);
+    this.cycleT += dt;
+    this.animateParts(def, v, rl);
     this.equipT = Math.max(0, this.equipT - dt);
     const eq = v.userData.equipMax ? this.equipT / (v.userData.equipMax as number) : 0;
     const eqE = eq * eq;
@@ -710,14 +743,14 @@ export class Game {
     const air = this.body.onGround ? 0 : Math.max(-1, Math.min(1, this.body.vy / 8));
     const tx = lerp(hip[0], ads[0], aimE) + Math.sin(this.bob) * 0.011 * bobA + this.swayPos.x * swayAmt - this.lastStrafe * 0.006 * (1 - aimE);
     const ty = lerp(hip[1], ads[1], aimE) - Math.abs(Math.cos(this.bob)) * 0.01 * bobA - this.swayPos.y * swayAmt - this.landKick * 0.035 * (1 - aimE)
-      - air * 0.012 - reloadCurve * 0.09 - eqE * 0.3 + (sliding ? -0.015 : 0);
+      - air * 0.012 - rl.dy - eqE * 0.3 + (sliding ? -0.015 : 0);
     const tz = lerp(hip[2], ads[2], aimE);
     const follow = 1 - decay(22);
     v.position.set(lerp(v.position.x, tx, follow), lerp(v.position.y, ty, follow), lerp(v.position.z, tz, follow));
     v.rotation.set(
-      lerp(0.02, 0, aimE) + reloadCurve * 0.5 - eqE * 0.9 + this.swayPos.y * 2 * swayAmt,
-      lerp(0.1, 0, aimE) + this.swayPos.x * 2 * swayAmt,
-      lerp(-0.03, 0, aimE) + (sliding ? 0.22 * (1 - aimE) : 0) - this.lastStrafe * 0.03 * (1 - aimE) + reloadCurve * 0.35,
+      lerp(0.02, 0, aimE) + rl.pitch - eqE * 0.9 + this.swayPos.y * 2 * swayAmt,
+      lerp(0.1, 0, aimE) + rl.yaw + this.swayPos.x * 2 * swayAmt,
+      lerp(-0.03, 0, aimE) + (sliding ? 0.22 * (1 - aimE) : 0) - this.lastStrafe * 0.03 * (1 - aimE) + rl.roll,
     );
     // recoil goes on the inner pivot, unsmoothed, so the kick lands on the same frame as the shot
     pivot.position.set(0, k.y * 0.5 * aimDamp, k.z * 0.4 * aimDamp);
@@ -726,6 +759,90 @@ export class Game {
     if (this.vmFlash.visible) {
       this.vmFlash.userData.t -= dt;
       if (this.vmFlash.userData.t <= 0) this.vmFlash.visible = false;
+    }
+  }
+
+  /**
+   * Reload progress, sound cues and the gun's pose for it. Progress comes from the
+   * simulated reload timer, so it stays in step with when the ammo actually arrives.
+   */
+  private reloadAnim(def: WeaponDef, dt: number) {
+    const h = this.held!;
+    const style = def.ammo.style;
+    const active = h.reloadT > 0 && h.reloadMax > 0;
+    const p = active ? 1 - h.reloadT / h.reloadMax : -1;
+    if (active) {
+      if (p < this.reloadP) this.reloadP = 0; // next shell
+      const from = Math.max(0, this.reloadP);
+      for (const c of RELOAD_CUES[style]) {
+        if (c.emptyOnly && !h.reloadEmpty) continue;
+        if (from < c.at && p >= c.at) {
+          mechanism(c.s);
+          if (c.kick) { this.kick.vrx -= 4 * c.kick; this.kick.vy -= 0.5 * c.kick; this.kick.vz += 0.6 * c.kick; }
+        }
+      }
+      this.reloadP = p;
+    } else {
+      // a shotgun finishing its shells racks the pump
+      if (this.wasReloading && style === 'shells') { mechanism('pump'); this.cycleT = 0.18; }
+      this.reloadP = -1;
+    }
+    this.wasReloading = active;
+    // how far the gun is tipped into "reload pose" (smoothly held across shells)
+    const hold = style === 'shells' ? (active ? 1 : 0) : active ? smoothstep(0, 0.14, p) * (1 - smoothstep(h.reloadEmpty ? 0.86 : 0.7, 1, p)) : 0;
+    const prev = (this.viewmodel?.userData.reloadHold as number) ?? 0;
+    const held = lerp(prev, hold, 1 - Math.exp(-dt * (style === 'shells' ? 10 : 30)));
+    if (this.viewmodel) this.viewmodel.userData.reloadHold = held;
+    const twoH = def.view.twoHanded;
+    return {
+      p, active, style,
+      roll: held * (style === 'shells' ? 0.75 : twoH ? 0.5 : 0.35),
+      pitch: held * (style === 'shells' ? 0.18 : 0.22),
+      yaw: held * (twoH ? -0.15 : 0.05),
+      dy: held * 0.035,
+    };
+  }
+
+  /** Moving parts: the mag drops and a new one goes in, the slide / bolt / pump cycles. */
+  private animateParts(def: WeaponDef, v: THREE.Group, rl: ReturnType<Game['reloadAnim']>) {
+    const mag = v.userData.mag as THREE.Group | null, slide = v.userData.slide as THREE.Group | null;
+    const gun = v.userData.gun as THREE.Group;
+    const support = gun.userData.support as THREE.Group, supportBase = gun.userData.supportBase as THREE.Vector3;
+    const p = rl.p, style = def.ammo.style;
+    let magY = 0, magZ = 0, magVisible = true, hand = 0;
+    if (rl.active && style !== 'shells') {
+      if (p < 0.16) magY = 0;
+      else if (p < 0.32) { const t = smoothstep(0.16, 0.32, p); magY = -0.32 * t * t; magZ = 0.03 * t; }
+      else if (p < 0.4) magVisible = false;
+      else if (p < 0.56) { const t = smoothstep(0.4, 0.56, p); magY = lerp(-0.22, -0.03, t); magZ = lerp(0.04, 0, t); }
+      else if (p < 0.6) magY = lerp(-0.03, 0, smoothstep(0.56, 0.6, p));
+      hand = smoothstep(0.3, 0.42, p) * (1 - smoothstep(0.62, 0.74, p));
+    }
+    if (rl.active && style === 'shells') hand = smoothstep(0.25, 0.5, p) * (1 - smoothstep(0.7, 0.95, p));
+    if (mag) { mag.position.set(0, magY, magZ); mag.visible = magVisible; }
+    if (support) {
+      support.visible = def.view.twoHanded || hand > 0.02;
+      // the hand travels down to the mag well (or the loading port on a shotgun)
+      const tgt = style === 'shells' ? new THREE.Vector3(0.02, -0.06 + 0.03 * Math.sin(p * Math.PI), -0.08) : new THREE.Vector3(0, -0.1 + magY, -0.08 + magZ);
+      const base = def.view.twoHanded ? supportBase : tgt.clone().add(new THREE.Vector3(-0.05, -0.25, 0.1));
+      support.position.lerpVectors(base, tgt, hand);
+    }
+    if (slide) {
+      // slide / bolt: snaps back on each shot; a pistol locks back when empty; the shotgun pump racks after the shot
+      let back = 0;
+      const h = this.held!;
+      if (style === 'shells') {
+        const t = this.cycleT - 0.18;
+        if (t >= 0 && t < 0.3) back = Math.sin((t / 0.3) * Math.PI) * 0.07;
+        if (this.pumpPending && t >= 0) { this.pumpPending = false; if (!rl.active) mechanism('pump', 0, 0, 0.9); }
+      } else {
+        const cyc = Math.min(0.09, 60 / def.fire.rpm * 0.8);
+        if (this.cycleT < cyc) back = Math.sin((this.cycleT / cyc) * Math.PI) * 0.035;
+        const locked = h.mag === 0 && style === 'mag' && !def.view.twoHanded;
+        if (locked && !(rl.active && p >= 0.8)) back = 0.035;
+        if (rl.active && h.reloadEmpty && def.view.twoHanded && p > 0.72 && p < 0.8) back = 0.04 * smoothstep(0.72, 0.77, p); // charging handle pulled
+      }
+      slide.position.z = back;
     }
   }
 
@@ -750,9 +867,14 @@ export class Game {
       const a = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.046, 0.42, 10), sleeve); a.position.y = -0.25; h.add(a);
       const c = new THREE.Mesh(new THREE.CylinderGeometry(0.037, 0.037, 0.045, 10), resolveMat({ color: 0xd9d4c4 })); c.position.y = -0.06; h.add(c);
       const p = new THREE.Mesh(new THREE.SphereGeometry(0.037, 10, 8), glove); p.scale.set(1, 1.15, 0.85); h.add(p);
+      return h;
     };
     hand(-0.022, -0.055, 0.004, [-0.75, 0, -0.25]);
-    if (def.view.twoHanded) hand(def.view.support, 0.0, -0.01, [-0.55, 0, 0.75]);
+    // support hand: on the handguard for long guns; one-handed guns get a hidden one that only shows to swap the mag
+    const support = def.view.twoHanded ? hand(def.view.support, 0.0, -0.01, [-0.55, 0, 0.75]) : hand(-0.05, -0.16, -0.02, [-0.4, 0, 0.6]);
+    support.visible = def.view.twoHanded;
+    gun.userData.support = support;
+    gun.userData.supportBase = support.position.clone();
   }
 
   private myColor() { return this.roster.find((r) => r.id === this.id)?.color ?? 0xd4382a; }
@@ -794,10 +916,11 @@ export class Game {
       r.lastPos.set(s.x, s.y, s.z);
       if (s.g && !s.sl && moved < 1) {
         r.stepAcc += moved;
-        if (r.stepAcc > STEP_DIST) {
+        const g = this.gait(Math.hypot(s.vx, s.vz), !!s.cr);
+        if (r.stepAcc > { walk: 1.7, run: STEP_DIST, sprint: 3.0, crouch: 1.5 }[g]) {
           r.stepAcc = 0;
           const sp = this.spatial(id);
-          play('step', sp.dist, sp.pan, s.cr ? 0.3 : 0.9);
+          footstep(this.surfaceAt(s.x, s.y, s.z), g, sp.dist, sp.pan, 1.15);
         }
       }
       // animation
@@ -931,7 +1054,7 @@ export class Game {
       hp: this.alive ? this.hp : 0,
       alive: this.alive,
       weapon: def ? def.name.toUpperCase() : 'UNARMED',
-      ammo: this.held ? (this.held.reloadT > 0 ? 'RELOADING' : `${this.held.mag}`) : '',
+      ammo: this.held ? (this.held.reloadT > 0 && def?.ammo.style !== 'shells' ? 'RELOADING' : `${this.held.mag}`) : '',
       reserve: this.held && this.held.reloadT <= 0 ? `/ ${this.held.reserve}` : '',
       lowAmmo: !!this.held && !!def && this.held.mag <= Math.ceil(def.ammo.mag * 0.25),
       aim: aimE,
@@ -950,6 +1073,7 @@ export class Game {
     }
     if (m.phase !== this.lastPhase) {
       if (m.phase === 'playing' && this.lastPhase === 'countdown') { play('go'); this.hud.center('GO', '', 600); }
+      if (m.phase === 'roundEnd') play(m.winner === this.id ? 'roundWin' : 'roundLose');
       if (m.phase === 'roundEnd') this.hud.center(m.winner ? `${name(m.winner).toUpperCase()} WINS THE ROUND` : 'DRAW', `round ${m.round}`, 3000, m.winner ? col(m.winner) : undefined);
       if (m.phase === 'matchEnd') this.hud.center(`${name(m.winner).toUpperCase()} WINS THE MATCH`, 'rematch in a few seconds', 6500, col(m.winner));
       this.lastPhase = m.phase;
@@ -958,6 +1082,22 @@ export class Game {
       const n = Math.ceil(m.timer);
       if (n !== this.lastCountdown && n > 0) { this.lastCountdown = n; play('tick'); this.hud.center(String(n), `ROUND ${m.round}  FIRST TO ${m.target}`, 900); }
     } else this.lastCountdown = -1;
+  }
+
+  private gait(speed: number, crouched: boolean): Gait {
+    if (crouched) return 'crouch';
+    if (speed > MOVE.runSpeed + 0.8) return 'sprint';
+    return speed < 4.5 ? 'walk' : 'run';
+  }
+
+  /** What the floor (or a wall, with `inside`) is made of at a point, for footsteps and impacts. */
+  private surfaceAt(x: number, y: number, z: number, inside = false): Surface {
+    if (!this.map) return 'concrete';
+    for (const b of this.map.boxes) {
+      if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1) continue;
+      if (inside ? y >= b.y0 - 0.06 && y <= b.y1 + 0.06 : Math.abs(y - b.y1) < 0.12) return b.mat === 'metal' ? 'metal' : b.mat === 'crate' ? 'wood' : 'concrete';
+    }
+    return 'concrete';
   }
 
   private nearPickup() {

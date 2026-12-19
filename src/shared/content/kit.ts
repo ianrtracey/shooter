@@ -11,13 +11,19 @@ export type Pt = [number, number] | ['q', number, number, number, number]; // po
 export type Material = 'steel' | 'dark' | 'wood' | 'brass' | 'bone' | 'paint' | 'accent' | 'skin' | 'cloth' | 'black';
 export type Mat = Material | { glow: number } | { color: number };
 
+/**
+ * Moving parts. Tag a shape with `part` and the client can animate it:
+ * 'mag' drops out on reload, 'slide' (pistol slide / rifle bolt / pump) cycles back on every shot.
+ */
+export type Part = 'mag' | 'slide';
+
 export interface ModelKit {
   /** Side profile extruded `thickness` wide, centered on x. Optional hole outline. */
-  profile(pts: Pt[], thickness: number, mat: Mat, opts?: { hole?: Pt[]; x?: number; bevel?: number }): void;
+  profile(pts: Pt[], thickness: number, mat: Mat, opts?: { hole?: Pt[]; x?: number; bevel?: number; part?: Part }): void;
   /** Round part along the forward axis, centered at forward position f. */
-  cylinder(rFront: number, rBack: number, len: number, mat: Mat, f: number, u: number, opts?: { x?: number; segments?: number }): void;
+  cylinder(rFront: number, rBack: number, len: number, mat: Mat, f: number, u: number, opts?: { x?: number; segments?: number; part?: Part }): void;
   /** Box centered at (f, u, x). */
-  box(w: number, h: number, d: number, mat: Mat, f: number, u: number, opts?: { x?: number; rotX?: number; rotY?: number; rotZ?: number }): void;
+  box(w: number, h: number, d: number, mat: Mat, f: number, u: number, opts?: { x?: number; rotX?: number; rotY?: number; rotZ?: number; part?: Part }): void;
   /** Ring around the forward axis. */
   ring(radius: number, tube: number, mat: Mat, f: number, u: number): void;
 }
