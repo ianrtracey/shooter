@@ -58,6 +58,10 @@ src/client/            three.js client: prediction and reconciliation, interpola
 **A new gun:** copy `src/shared/content/weapons/pipsqueak.ts`, change the numbers, sound and model, and add it to
 `weapons/index.ts`. Stats are validated by a schema when the file loads, so a typo fails `npm test` instead of a match.
 The model is drawn with a tiny kit (`profile` for extruded side outlines, `cylinder`, `box`, `ring`) so no 3D files are needed.
+Gun feel works like a tactical shooter: `fire.spread` is the first-shot cone standing still, `moveSpread` is added
+at full run speed, `sprayBloom` grows it per consecutive shot. `handling.recoil` / `recoilYaw` / `recoilClimb` shape a
+fixed, learnable spray pattern (it climbs, then sways); the bullets follow it and it returns at `recover` degrees/second
+once you stop firing. `kick` scales the cosmetic screen and viewmodel punch.
 `hooks.onFire` / `hooks.onHit` add custom behavior (the Scattercan uses them for knockback).
 
 **A new map style:** add a recipe in `content/recipes/` that returns a height grid (and optional pillars). The generator adds

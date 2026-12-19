@@ -71,12 +71,13 @@ export class Hud {
     this.centerTimer = window.setTimeout(() => (el.hidden = true), ms);
   }
 
-  hitmarker(head: boolean) {
+  hitmarker(kind: 'body' | 'head' | 'kill') {
     const el = $('hitmarker');
-    el.classList.toggle('head', head);
+    el.className = kind;
     el.hidden = false;
+    el.style.animation = 'none'; void el.offsetWidth; el.style.animation = '';
     clearTimeout(this.hitTimer);
-    this.hitTimer = window.setTimeout(() => (el.hidden = true), 140);
+    this.hitTimer = window.setTimeout(() => (el.hidden = true), kind === 'kill' ? 420 : kind === 'head' ? 260 : 200);
   }
 
   killBanner(name: string, head: boolean) {

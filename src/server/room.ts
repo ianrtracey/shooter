@@ -3,7 +3,7 @@ import type { WebSocket } from 'ws';
 import { World } from '../shared/world';
 import { generateMap, type GameMap } from '../shared/mapgen';
 import { stepBody, bodyHeight, eyeHeight } from '../shared/movement';
-import { newHeld, stepWeapon, shotDirs, falloff, rayPlayer, moveParams, spreadMult } from '../shared/combat';
+import { newHeld, stepWeapon, shotDirs, falloff, rayPlayer, moveParams, shotSpread, shotSeed, type ShotInfo } from '../shared/combat';
 import { WEAPON_BY_ID, SIDEARM } from '../shared/content/weapons';
 import { TWIST_BY_ID } from '../shared/content/twists';
 import { rng, dirFromAngles, type Vec3 } from '../shared/math';
@@ -96,8 +96,8 @@ export class Room {
         if (mev.jumped) this.events.push({ e: 'jump', by: p.id });
         if (mev.landed) this.events.push({ e: 'land', by: p.id, v: Math.round(mev.landed) });
         if (p.held && def) {
-          const { fired } = stepWeapon(p.held, inp, def, DT);
-          if (fired) this.fire(p, inp, def);
+          const shot = stepWeapon(p.held, inp, def, DT);
+          if (shot.fired) this.fire(p, inp, def, shot);
         }
         this.tryPickup(p, inp);
         if (p.body.y < -30) this.kill(p, null, false);
@@ -107,10 +107,10 @@ export class Room {
     this.updatePhase();
   }
 
-  private fire(p: Player, inp: Input, def: (typeof WEAPON_BY_ID)[string]) {
+  private fire(p: Player, inp: Input, def: (typeof WEAPON_BY_ID)[string], shot: ShotInfo) {
     const eye = { x: p.body.x, y: p.body.y + eyeHeight(p.body), z: p.body.z };
-    const r = rng(this.tick * 977 + p.id * 131 + inp.seq);
-    const dirs = shotDirs(def, inp.yaw, inp.pitch, r, spreadMult(def, inp, p.body.onGround));
+    const r = rng(shotSeed(p.id, inp.seq));
+    const dirs = shotDirs(def, inp.yaw + shot.ry, inp.pitch + shot.rp, r, shotSpread(def, inp, p.body, shot.shots));
     const rewound = this.rewind(inp.view);
     const ends: [number, number, number][] = [];
     const dmgBy = new Map<number, { dmg: number; head: boolean; dir: Vec3 }>();
@@ -161,7 +161,7 @@ export class Room {
 
   private drop(p: Player) {
     if (!p.held) return;
-    if (p.held.mag + p.held.reserve > 0) this.pickups.push({ id: this.nextPickup++, w: p.held.id, x: p.body.x, y: p.body.y, z: p.body.z, held: { ...p.held, cooldown: 0, reloadT: 0 } });
+    if (p.held.mag + p.held.reserve > 0) this.pickups.push({ id: this.nextPickup++, w: p.held.id, x: p.body.x, y: p.body.y, z: p.body.z, held: { ...p.held, cooldown: 0, reloadT: 0, rp: 0, ry: 0, shots: 0, since: 9 } });
     p.held = null;
   }
 

@@ -47,13 +47,14 @@ describe('room', () => {
     ps.get(ids[0]).body = newBody(0, 0, 0, 0);
     ps.get(ids[1]).body = newBody(0, 0, -8, 0);
     ps.get(ids[2]).body = newBody(3, 0, -8, 0);
-    // shoot at p1's head (eye 1.62, head center ~1.65): pitch ~ 0
-    run(room, ids, 40, (id, k) => (id === ids[0] ? { fire: k % 2 === 0, yaw: 0, pitch: 0.003 } : {}));
+    // shoot at p1's head (eye 1.62, head center ~1.65): pitch ~ 0. Tap slowly so recoil recovers between shots.
+    // (wait out the lag-compensation history first: it still holds the positions from before the teleport)
+    run(room, ids, 80, (id, k) => (id === ids[0] ? { fire: k > 30 && k % 24 === 0, yaw: 0, pitch: 0.003 } : {}));
     expect(ps.get(ids[1]).alive).toBe(false);
     expect(ps.get(ids[0]).kills).toBe(1);
     // now kill p2 at (3, -8): yaw so the forward direction points there
     const yaw = Math.atan2(-3, 8);
-    run(room, ids, 60, (id, k) => (id === ids[0] ? { fire: k % 2 === 0, yaw, pitch: 0.003 } : {}));
+    run(room, ids, 60, (id, k) => (id === ids[0] ? { fire: k % 24 === 0, yaw, pitch: 0.003 } : {}));
     expect(ps.get(ids[2]).alive).toBe(false);
     expect(room.phase).toBe('roundEnd');
     expect(ps.get(ids[0]).score).toBe(1);

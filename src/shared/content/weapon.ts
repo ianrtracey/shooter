@@ -22,7 +22,10 @@ const schema = z.object({
     mode: z.enum(['semi', 'auto']),
     rpm: z.number().positive().max(1500),
     pellets: z.number().int().min(1).max(32).default(1),
-    spread: z.number().min(0).max(30), // degrees, cone half angle
+    spread: z.number().min(0).max(30), // degrees, cone half angle when standing still (first shot)
+    moveSpread: z.number().min(0).max(15).default(2), // extra spread at full run speed (degrees)
+    sprayBloom: z.number().min(0).max(5).default(0.1), // extra spread per consecutive shot (degrees)
+    maxBloom: z.number().min(0).max(15).default(2), // cap on spray bloom (degrees)
     range: z.number().positive().default(200),
   }),
   damage: z.object({
@@ -37,8 +40,11 @@ const schema = z.object({
     adsZoom: z.number().min(1).max(3).default(1.25), // other weapons: FOV divisor while aiming
     adsSpread: z.number().min(0).max(1).default(0.35), // spread multiplier while aiming
     airSpread: z.number().min(1).max(5).default(1.8), // spread multiplier while airborne
-    recoil: z.number().min(0).max(20).default(1), // camera kick up, degrees per shot
-    recoilYaw: z.number().min(0).max(10).default(0.3), // random sideways kick, degrees
+    recoil: z.number().min(0).max(20).default(1), // aim kick up per shot (degrees); bullets follow it
+    recoilYaw: z.number().min(0).max(10).default(0.3), // sideways sway of the spray pattern (degrees)
+    recoilClimb: z.number().int().min(1).max(40).default(8), // shots of strong vertical climb before the pattern levels out
+    recover: z.number().min(1).max(200).default(14), // how fast aim returns after you stop firing (degrees/second)
+    kick: z.number().min(0).max(4).default(1), // viewmodel and screen punch scale (cosmetic)
     equip: z.number().min(0).max(2).default(0.35), // seconds to raise the weapon
   }),
   spawn: z.object({ weight: z.number().min(0), rarity: z.enum(['common', 'power']) }),

@@ -50,6 +50,13 @@ export interface Held {
   cooldown: number;
   reloadT: number;
   fireHeld: boolean;
+  /** Recoil offset added to aim (radians). Bullets and the camera both follow it. */
+  rp: number;
+  ry: number;
+  /** Consecutive shots in the current spray (decays when not firing). */
+  shots: number;
+  /** Seconds since the last shot. */
+  since: number;
 }
 
 /** Simulation parameters a map twist can change. */

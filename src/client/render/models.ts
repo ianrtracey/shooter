@@ -74,7 +74,7 @@ export function buildGun(def: WeaponDef): THREE.Group {
   return g;
 }
 
-export interface CharacterRig { root: THREE.Group; pivots: Record<Pivot, THREE.Group>; gunMount: THREE.Group }
+export interface CharacterRig { root: THREE.Group; pivots: Record<Pivot, THREE.Group>; gunMount: THREE.Group; bodyMat: THREE.MeshStandardMaterial }
 
 const PIVOT_POS: Record<Pivot, [number, number, number]> = {
   root: [0, 0, 0], torso: [0, 0.85, 0], head: [0, 1.5, 0], armL: [-0.38, 1.42, 0], armR: [0.38, 1.42, 0], legL: [-0.15, 0.85, 0], legR: [0.15, 0.85, 0],
@@ -105,5 +105,5 @@ export function buildCharacter(def: CharacterDef, color: number, hat: string): C
   def.build(kit);
   (def.hats[hat] ?? def.hats.none)?.(kit);
   const gunMount = new THREE.Group(); gunMount.position.set(0.28, 1.3, -0.1); body.add(gunMount);
-  return { root, pivots, gunMount };
+  return { root, pivots, gunMount, bodyMat };
 }

@@ -35,9 +35,13 @@ h1 small { font-size: 12px; color: #35f0e0; margin-left: 12px; letter-spacing: 0
 #scope::before, #scope::after { content: ""; position: absolute; background: #35f0e0; }
 #scope::before { left: 50%; top: 16vh; bottom: 16vh; width: 1px; }
 #scope::after { top: 50%; left: calc(50% - 34vh); right: calc(50% - 34vh); height: 1px; }
-#hitmarker { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px; background:
-  linear-gradient(45deg, transparent 45%, #fff 45% 55%, transparent 55%), linear-gradient(-45deg, transparent 45%, #fff 45% 55%, transparent 55%); -webkit-mask: radial-gradient(circle, transparent 5px, #000 6px); mask: radial-gradient(circle, transparent 5px, #000 6px); }
-#hitmarker.head { filter: drop-shadow(0 0 0 #d4382a) sepia(1) saturate(30) hue-rotate(-30deg); }
+#hitmarker { position: absolute; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px; --c: #fff; background:
+  linear-gradient(45deg, transparent 44%, var(--c) 44% 56%, transparent 56%), linear-gradient(-45deg, transparent 44%, var(--c) 44% 56%, transparent 56%); -webkit-mask: radial-gradient(circle, transparent 6px, #000 7px); mask: radial-gradient(circle, transparent 6px, #000 7px);
+  filter: drop-shadow(0 0 1px rgba(0,0,0,0.9)); animation: hm 0.2s ease-out forwards; }
+#hitmarker.head { --c: #ffd23a; width: 30px; height: 30px; margin: -15px; }
+#hitmarker.kill { --c: #ff3b2f; width: 38px; height: 38px; margin: -19px; animation: hmk 0.42s ease-out forwards; }
+@keyframes hm { 0% { transform: scale(1.45); opacity: 1; } 60% { opacity: 1; } 100% { transform: scale(1); opacity: 0; } }
+@keyframes hmk { 0% { transform: scale(1.7) rotate(8deg); opacity: 1; } 40% { transform: scale(1); opacity: 1; } 100% { transform: scale(0.95); opacity: 0; } }
 #map { position: absolute; left: 16px; top: 14px; font-size: 13px; }
 #map-sub { color: #9aa3ad; font-size: 11px; }
 #map-twist { color: #35f0e0; }

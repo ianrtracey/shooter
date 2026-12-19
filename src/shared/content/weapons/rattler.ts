@@ -6,12 +6,12 @@ export default defineWeapon({
   id: 'rattler',
   name: 'Rattler',
   blurb: 'AUTO CARBINE  24 ROUNDS',
-  fire: { mode: 'auto', rpm: 620, spread: 1.6 },
-  damage: { base: 19, headMult: 1.6, falloff: [14, 40] },
+  fire: { mode: 'auto', rpm: 640, spread: 0.2, moveSpread: 3.2, sprayBloom: 0.09, maxBloom: 1.6 },
+  damage: { base: 25, headMult: 2, falloff: [18, 50] },
   ammo: { mag: 24, reserve: 72, reload: 1.9 },
-  handling: { moveSpeedMult: 1, recoil: 0.75, recoilYaw: 0.45, adsSpread: 0.3, adsZoom: 1.3, equip: 0.4 },
+  handling: { moveSpeedMult: 1, recoil: 0.7, recoilYaw: 0.5, recoilClimb: 9, recover: 18, adsSpread: 0.3, adsZoom: 1.3, equip: 0.4 },
   spawn: { weight: 1.1, rarity: 'common' },
-  sfx: { volume: 0.7, thump: 115, crack: 3600, decay: 0.13, tail: 0.3, mech: 0.25 },
+  sfx: { volume: 0.8, thump: 105, crack: 3400, decay: 0.15, tail: 0.45, mech: 0.3 },
   view: { pos: [0.15, -0.165, -0.42], ads: [0, -0.104, -0.3], tip: 0.44, twoHanded: true, support: 0.2 },
   model(k) {
     // receiver

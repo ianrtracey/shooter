@@ -7,14 +7,14 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { World } from '../shared/world';
 import { generateMap, type GameMap } from '../shared/mapgen';
 import { stepBody, eyeHeight } from '../shared/movement';
-import { stepWeapon, rayPlayer, moveParams, spreadMult } from '../shared/combat';
+import { stepWeapon, rayPlayer, moveParams, shotSpread, shotDirs, shotSeed, type ShotInfo } from '../shared/combat';
 import { WEAPON_BY_ID } from '../shared/content/weapons';
 import { CHARACTERS } from '../shared/content/characters';
 import { TWIST_BY_ID } from '../shared/content/twists';
 import { RECIPE_BY_ID } from '../shared/content/recipes';
 import { MOOD_BY_ID } from '../shared/content/moods';
 import { MOVE } from '../shared/content/movement';
-import { dirFromAngles, lerp, lerpAngle } from '../shared/math';
+import { dirFromAngles, lerp, lerpAngle, rng } from '../shared/math';
 import { DT, MAX_HP, defaultParams, emptyInput, newBody, type Body, type Held, type Input, type SimParams } from '../shared/types';
 import type { GameEvent, MatchSnap, PlayerSnap, RosterEntry, ServerMsg } from '../shared/protocol';
 import type { WeaponDef, HookCtx } from '../shared/content/weapon';
@@ -23,7 +23,7 @@ import { buildArena, type Arena } from './render/arena';
 import { buildCharacter, buildGun, resolveMat, type CharacterRig } from './render/models';
 import { Controls, settings, isTouch } from './input';
 import { TouchControls } from './touch';
-import { initAudio, play, gunshot } from './audio';
+import { initAudio, play, gunshot, impact, whiz, shells } from './audio';
 import { Hud } from './hud';
 
 const $menuOpen = () => document.getElementById('menu')?.hidden === false;
@@ -32,9 +32,16 @@ const CHARACTER = CHARACTERS[0];
 const STEP_DIST = 2.4; // meters between footsteps at run speed
 const UP = new THREE.Vector3(0, 1, 0);
 const FWD = new THREE.Vector3(0, 0, 1);
+const DEG = Math.PI / 180;
 
-interface Remote { rig: CharacterRig; gunId: string | null; gun: THREE.Object3D | null; phase: number; color: number; hat: string; flash: THREE.Object3D; stepAcc: number; lastPos: THREE.Vector3 }
+/** Damped spring step (semi-implicit Euler). */
+const spring = (x: number, v: number, stiff: number, damp: number, dt: number): [number, number] => { v += (-x * stiff - v * damp) * dt; return [x + v * dt, v]; };
+/** Run a stiff spring update in small steps so long frames stay stable. */
+function substep(dt: number, fn: (h: number) => void) { const n = Math.max(1, Math.ceil(dt / 0.004)); for (let i = 0; i < n; i++) fn(dt / n); }
+
+interface Remote { rig: CharacterRig; gunId: string | null; gun: THREE.Object3D | null; phase: number; color: number; hat: string; flash: THREE.Object3D; stepAcc: number; lastPos: THREE.Vector3; hitT: number; flinch: number }
 interface Particle { mesh: THREE.Mesh; vel: THREE.Vector3; life: number; max: number; gravity: number; shrink: boolean }
+interface Decal { mesh: THREE.Mesh; age: number }
 interface Streak { mesh: THREE.Mesh; from: THREE.Vector3; dir: THREE.Vector3; dist: number; travelled: number; speed: number; len: number }
 
 export class Game {
@@ -83,8 +90,14 @@ export class Game {
   private viewGun: string | null = null;
   private vmFlash: THREE.Group;
   private equipT = 0;
-  private kick = { back: 0, up: 0, roll: 0, vel: 0 }; // viewmodel recoil spring
-  private shake = new THREE.Vector2(); // small visual camera kick
+  /** Viewmodel recoil springs (slightly underdamped so the gun snaps back with a little overshoot). */
+  private kick = { z: 0, vz: 0, rx: 0, vrx: 0, roll: 0, vroll: 0, y: 0, vy: 0 };
+  private shake = new THREE.Vector2(); // visual-only view punch on top of the real recoil
+  private shakeV = new THREE.Vector2();
+  private recoilVis = new THREE.Vector2(); // smoothed copy of the simulated recoil offset (pitch, yaw)
+  private fovPunch = 0;
+  private vmParticles: Particle[] = [];
+  private decals: Decal[] = [];
   private bloom = 0; // crosshair spread from firing
   private bob = 0;
   private sway = new THREE.Vector2();
@@ -249,46 +262,52 @@ export class Game {
     }
     if (this.held && def) {
       const before = this.held.reloadT;
-      const { fired } = stepWeapon(this.held, inp, def, DT);
-      if (fired) {
+      const shot = stepWeapon(this.held, inp, def, DT);
+      if (shot.fired) {
         const self: HookCtx = {
           knockback() {},
           selfKnockback: (d, s) => { this.body.vx += d.x * s; this.body.vz += d.z * s; if (!this.body.onGround) this.body.vy += d.y * s; },
         };
         def.hooks?.onFire?.(self, dirFromAngles(inp.yaw, inp.pitch));
-        if (live) this.localFire(def, inp);
+        if (live) this.localFire(def, inp, shot);
       } else if (live && inp.fire && !this.held.fireHeld && this.held.mag === 0 && this.held.reloadT <= 0) play('empty');
       if (live && before <= 0 && this.held.reloadT > 0) play('reload', 0, 0, def.ammo.reload / 1.4);
     }
   }
 
-  private localFire(def: WeaponDef, inp: Input) {
+  private localFire(def: WeaponDef, inp: Input, shot: ShotInfo) {
     gunshot(def.sfx);
-    // recoil: aim climbs (the player pulls it back down), plus a short visual kick that recovers on its own
-    const aimed = inp.alt ? 0.7 : 1;
-    const up = (def.handling.recoil * Math.PI / 180) * aimed * (0.85 + Math.random() * 0.3);
-    const side = (def.handling.recoilYaw * Math.PI / 180) * (Math.random() * 2 - 1) * aimed;
-    this.controls.pitch = Math.min(1.5, this.controls.pitch + up * 0.55);
-    this.controls.yaw += side * 0.6;
-    this.shake.x += up * 0.6; this.shake.y += side * 0.5;
-    this.kick.vel += 1;
-    this.kick.roll += (Math.random() - 0.5) * 0.08 * def.handling.recoil;
-    this.bloom = Math.min(1, this.bloom + def.handling.recoil / 6 + 0.1);
+    // the real recoil lives in the shared sim (held.rp / held.ry, bullets follow it); this is the cosmetic punch on top
+    const kick = def.handling.kick * (inp.alt ? 0.65 : 1);
+    const r = def.handling.recoil;
+    this.shakeV.x += (0.9 + r * 0.35) * kick * (0.85 + Math.random() * 0.3) * DEG * 40;
+    this.shakeV.y += (Math.random() - 0.5) * 0.6 * kick * DEG * 40;
+    this.fovPunch += (0.6 + r * 0.25) * kick;
+    const k = this.kick;
+    k.vz += (1.6 + r * 0.35) * kick;
+    k.vrx += (5 + r * 2.2) * kick;
+    k.vy += (0.35 + r * 0.1) * kick;
+    k.vroll += (Math.random() - 0.5) * (2 + r) * kick;
+    this.bloom = Math.min(1, this.bloom + r / 6 + 0.1);
     this.vmFlash.visible = true;
-    this.vmFlash.userData.t = 0.045;
+    this.vmFlash.userData.t = 0.04;
     this.vmFlash.rotation.z = Math.random() * Math.PI;
-    this.vmFlashLight.intensity = 6;
+    this.vmFlash.scale.setScalar(0.85 + Math.random() * 0.4);
+    this.vmFlashLight.intensity = 9;
+    if (!def.sfx.zap) { this.ejectShell(def); shells(); }
 
     const eye = new THREE.Vector3(this.body.x, this.body.y + eyeHeight(this.body), this.body.z);
-    const aimDir = dirFromAngles(inp.yaw, inp.pitch);
+    const yaw = inp.yaw + shot.ry, pitch = inp.pitch + shot.rp;
+    const aimDir = dirFromAngles(yaw, pitch);
     this.worldFlash.position.set(eye.x + aimDir.x * 0.8, eye.y + aimDir.y * 0.8, eye.z + aimDir.z * 0.8);
-    this.worldFlash.intensity = 18;
-    const spread = (def.fire.spread * spreadMult(def, inp, this.body.onGround) * Math.PI) / 180;
-    const right = new THREE.Vector3(Math.cos(inp.yaw), 0, -Math.sin(inp.yaw));
+    this.worldFlash.intensity = 26;
+    const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
     const remotes = this.interpolated();
-    for (let i = 0; i < def.fire.pellets; i++) {
-      const a = Math.random() * Math.PI * 2, m = Math.sqrt(Math.random()) * spread;
-      const d = dirFromAngles(inp.yaw + Math.cos(a) * m, inp.pitch + Math.sin(a) * m);
+    // same seed and spread as the server, so predicted tracers land where the real bullets do
+    const dirs = shotDirs(def, yaw, pitch, rng(shotSeed(this.id, inp.seq)), shotSpread(def, inp, this.body, shot.shots));
+    const muzzle0 = eye.clone().addScaledVector(right, inp.alt ? 0.02 : 0.14).addScaledVector(UP, inp.alt ? -0.06 : -0.12).addScaledVector(new THREE.Vector3(aimDir.x, aimDir.y, aimDir.z), 0.7);
+    this.smoke(muzzle0, new THREE.Vector3(aimDir.x, aimDir.y, aimDir.z), def.fire.pellets > 1 ? 2 : 1);
+    dirs.forEach((d, i) => {
       let t = this.world.raycast(eye, d, def.fire.range), hitPlayer: number | null = null;
       for (const [id, s] of remotes) {
         if (id === this.id || !s.alive) continue;
@@ -296,13 +315,88 @@ export class Game {
         if (hit && hit.t < t) { t = hit.t; hitPlayer = id; }
       }
       const dir = new THREE.Vector3(d.x, d.y, d.z);
-      const muzzle = eye.clone().addScaledVector(right, inp.alt ? 0.02 : 0.14).addScaledVector(UP, inp.alt ? -0.06 : -0.12).addScaledVector(dir, 0.7);
       const end = eye.clone().addScaledVector(dir, t);
-      this.streak(muzzle, end, def.tracer, i === 0 || def.fire.pellets <= 2 ? 1 : 0.5);
+      this.streak(muzzle0, end, def.tracer, i === 0 || def.fire.pellets <= 2 ? 1 : 0.5);
       if (t < def.fire.range) {
         if (hitPlayer !== null) this.bloodPuff(end, this.roster.find((r) => r.id === hitPlayer)?.color ?? 0xaa2020);
-        else this.sparks(end, dir.clone().negate(), def.tracer);
+        else this.worldImpact(end, dir, def.tracer, i < 3);
       }
+    });
+  }
+
+  /** Bullet hole, sparks, dust and a thwack where a bullet meets the world. */
+  private worldImpact(p: THREE.Vector3, dir: THREE.Vector3, color: number, sound: boolean) {
+    const n = this.surfaceNormal(p, dir);
+    this.sparks(p, n, color);
+    this.decal(p, n);
+    if (sound) {
+      const dx = p.x - this.camera.position.x, dz = p.z - this.camera.position.z, dist = Math.hypot(dx, dz), ry = this.camera.rotation.y;
+      impact(dist, dist > 0.1 ? (dx * Math.cos(ry) - dz * Math.sin(ry)) / dist : 0);
+    }
+  }
+
+  /** Face normal of the map box a bullet hit (maps are all boxes). */
+  private surfaceNormal(p: THREE.Vector3, dir: THREE.Vector3) {
+    let best = Infinity; const n = dir.clone().negate();
+    for (const b of this.world.boxes) {
+      if (p.x < b.x0 - 0.02 || p.x > b.x1 + 0.02 || p.y < b.y0 - 0.02 || p.y > b.y1 + 0.02 || p.z < b.z0 - 0.02 || p.z > b.z1 + 0.02) continue;
+      const faces: [number, number, number, number][] = [
+        [Math.abs(p.x - b.x0), -1, 0, 0], [Math.abs(p.x - b.x1), 1, 0, 0],
+        [Math.abs(p.y - b.y0), 0, -1, 0], [Math.abs(p.y - b.y1), 0, 1, 0],
+        [Math.abs(p.z - b.z0), 0, 0, -1], [Math.abs(p.z - b.z1), 0, 0, 1],
+      ];
+      for (const [dd, x, y, z] of faces) if (dd < best && x * dir.x + y * dir.y + z * dir.z < 0) { best = dd; n.set(x, y, z); }
+    }
+    return n;
+  }
+
+  private static holeMat: THREE.MeshBasicMaterial | null = null;
+  private static holeGeo = new THREE.PlaneGeometry(1, 1);
+  private decal(p: THREE.Vector3, n: THREE.Vector3) {
+    if (!Game.holeMat) {
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      const g = c.getContext('2d')!;
+      const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      grad.addColorStop(0, 'rgba(8,6,5,1)'); grad.addColorStop(0.22, 'rgba(12,10,8,0.95)'); grad.addColorStop(0.32, 'rgba(40,34,28,0.55)'); grad.addColorStop(1, 'rgba(60,50,40,0)');
+      g.fillStyle = grad; g.fillRect(0, 0, 64, 64);
+      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+      Game.holeMat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    }
+    const m = new THREE.Mesh(Game.holeGeo, Game.holeMat);
+    const s = 0.1 + Math.random() * 0.05;
+    m.scale.set(s, s, 1);
+    m.position.copy(p).addScaledVector(n, 0.004);
+    m.quaternion.setFromUnitVectors(FWD, n);
+    m.rotateZ(Math.random() * Math.PI * 2);
+    this.scene.add(m);
+    this.decals.push({ mesh: m, age: 0 });
+    if (this.decals.length > 120) { const old = this.decals.shift()!; this.scene.remove(old.mesh); }
+  }
+
+  /** A brass casing flying out of the ejection port (lives in viewmodel space). */
+  private static shellGeo = new THREE.CylinderGeometry(0.0055, 0.0055, 0.024, 8);
+  private static shellMat: THREE.MeshStandardMaterial | null = null;
+  private ejectShell(def: WeaponDef) {
+    if (!this.viewmodel) return;
+    Game.shellMat ??= new THREE.MeshStandardMaterial({ color: 0xc9973a, metalness: 0.9, roughness: 0.3 });
+    const m = new THREE.Mesh(Game.shellGeo, Game.shellMat);
+    const gun = (this.viewmodel.userData.pivot as THREE.Group).children[0];
+    gun.updateMatrixWorld(true);
+    const port = gun.localToWorld(new THREE.Vector3(0.03, 0.06, -def.view.tip * 0.25));
+    m.position.copy(port);
+    m.rotation.set(Math.random() * 3, 0, Math.PI / 2);
+    this.vmScene.add(m);
+    const vel = new THREE.Vector3(1.1 + Math.random() * 0.5, 1.0 + Math.random() * 0.5, 0.25 + Math.random() * 0.3);
+    this.vmParticles.push({ mesh: m, vel, life: 0.55, max: 0.55, gravity: 7, shrink: false });
+  }
+
+  /** A short-lived puff of muzzle smoke. */
+  private smoke(p: THREE.Vector3, dir: THREE.Vector3, count: number) {
+    for (let i = 0; i < count; i++) {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), new THREE.MeshBasicMaterial({ color: 0xc8c4bc, transparent: true, opacity: 0.22, depthWrite: false }));
+      m.position.copy(p).addScaledVector(dir, 0.15 + Math.random() * 0.2);
+      this.scene.add(m);
+      this.particles.push({ mesh: m, vel: dir.clone().multiplyScalar(1.2 + Math.random()).add(new THREE.Vector3(0, 0.5, 0)), life: 0.5, max: 0.5, gravity: -0.6, shrink: true });
     }
   }
 
@@ -325,16 +419,35 @@ export class Game {
       const r = this.remotes.get(e.by);
       let o = new THREE.Vector3(e.o[0], e.o[1] - 0.15, e.o[2]);
       if (r?.gun) { r.gun.updateMatrixWorld(true); o = r.gun.localToWorld(new THREE.Vector3(0, 0.05, -(r.gun.userData.tip as number))); }
-      for (const end of e.ends) {
+      let whizzed = false;
+      const cam = this.camera.position;
+      e.ends.forEach((end, i) => {
         const p = new THREE.Vector3(end[0], end[1], end[2]);
         this.streak(o, p, def?.tracer ?? 0xfff0a0, 0.8);
-        this.sparks(p, o.clone().sub(p).normalize(), def?.tracer ?? 0xfff0a0, 4);
-      }
+        const dir = p.clone().sub(o).normalize();
+        const hitsPlayer = [...this.interpolated().values()].some((s) => s.alive && s.id !== e.by && Math.hypot(s.x - p.x, s.z - p.z) < 0.6 && p.y > s.y - 0.1 && p.y < s.y + 2);
+        if (!hitsPlayer) this.worldImpact(p, dir, def?.tracer ?? 0xfff0a0, i < 2 && sp.dist < 60);
+        // near miss: the bullet passed close to our head
+        if (!whizzed && this.alive) {
+          const along = cam.clone().sub(o).dot(dir), seg = p.distanceTo(o);
+          if (along > 2 && along < seg) {
+            const miss = o.clone().addScaledVector(dir, along).distanceTo(cam);
+            if (miss < 2.2) {
+              whizzed = true;
+              const rel = o.clone().addScaledVector(dir, along).sub(cam), ry = this.camera.rotation.y;
+              whiz(Math.max(-1, Math.min(1, (rel.x * Math.cos(ry) - rel.z * Math.sin(ry)) / Math.max(0.3, miss))), 1 - miss / 2.2);
+            }
+          }
+        }
+      });
       if (r) { r.flash.visible = true; r.flash.userData.t = 0.05; r.flash.rotation.z = Math.random() * 3; }
     } else if (e.e === 'hit') {
-      if (e.by === me) { play(e.head ? 'head' : 'hit'); this.hud.hitmarker(e.head); }
+      if (e.by === me) { play(e.head ? 'head' : 'hit'); this.hud.hitmarker(e.head ? 'head' : 'body'); }
+      const victim = this.remotes.get(e.to);
+      if (victim) { victim.hitT = 1; victim.flinch = Math.min(1, victim.flinch + e.dmg / 40); }
       if (e.to === me) {
         play('hurt');
+        this.shakeV.x += 1.2 * DEG * 40; this.shakeV.y += (Math.random() - 0.5) * 2.4 * DEG * 40;
         const s = this.latest(e.by);
         if (s) {
           // angle of the attacker relative to where we look (0 = in front, clockwise positive)
@@ -347,7 +460,7 @@ export class Game {
       const name = (id: number) => this.roster.find((r) => r.id === id)?.name ?? '???';
       const col = (id: number) => this.roster.find((r) => r.id === id)?.color ?? 0xffffff;
       this.hud.killfeed(e.by ? name(e.by) : '', e.by ? col(e.by) : 0, name(e.to), col(e.to), e.w ? WEAPON_BY_ID[e.w]?.name ?? '' : 'fell', e.head);
-      if (e.by === me && e.to !== me) { play('kill'); this.hud.killBanner(name(e.to), e.head); }
+      if (e.by === me && e.to !== me) { play('kill'); this.hud.killBanner(name(e.to), e.head); this.hud.hitmarker('kill'); }
       if (e.to === me) { this.spectate = e.by; play('death'); }
       const s = this.latest(e.to);
       if (s && e.to !== me) this.bloodPuff(new THREE.Vector3(s.x, s.y + 1.1, s.z), col(e.to), 26);
@@ -471,12 +584,20 @@ export class Game {
     const sliding = this.body.slideT > 0;
     const kickTarget = Math.min(10, Math.max(0, speed - MOVE.runSpeed) * 2.2) + (sliding ? 5 : 0);
     this.fovKick = lerp(this.fovKick, kickTarget, 1 - decay(6));
-    this.camera.fov = lerp(settings.fov + this.fovKick, zoomFov, aimE);
+    this.camera.fov = lerp(settings.fov + this.fovKick, zoomFov, aimE) - this.fovPunch * (1 - aimE * 0.6);
     this.camera.updateProjectionMatrix();
 
-    // visual recoil recovers on its own
-    this.shake.multiplyScalar(decay(18));
+    // view punch: a stiff spring, so the screen snaps and settles in ~100 ms (cosmetic, bullets ignore it)
+    substep(dt, (h) => {
+      [this.shake.x, this.shakeV.x] = spring(this.shake.x, this.shakeV.x, 600, 40, h);
+      [this.shake.y, this.shakeV.y] = spring(this.shake.y, this.shakeV.y, 600, 40, h);
+    });
     this.bloom *= decay(4);
+    this.fovPunch *= decay(16);
+    // the simulated recoil offset (bullets go here), smoothed between 60 Hz ticks
+    const rp = this.held?.rp ?? 0, ry = this.held?.ry ?? 0;
+    this.recoilVis.x = lerp(this.recoilVis.x, rp, 1 - decay(45));
+    this.recoilVis.y = lerp(this.recoilVis.y, ry, 1 - decay(45));
 
     if (this.alive) {
       const p = new THREE.Vector3(lerp(this.prev.x, this.body.x, alpha), lerp(this.prev.y, this.body.y, alpha), lerp(this.prev.z, this.body.z, alpha)).add(this.offset);
@@ -488,7 +609,7 @@ export class Game {
       this.camera.position.set(p.x, p.y + this.camera.userData.eye + this.stepSmooth - this.landKick * 0.12 + bobY, p.z);
       const rollTarget = (sliding ? 0.07 : 0) - this.lastStrafe * 0.012 * Math.min(1, speed / 6);
       this.roll = lerp(this.roll, rollTarget, 1 - decay(8));
-      this.camera.rotation.set(this.controls.pitch + this.shake.x, this.controls.yaw + this.shake.y, this.roll);
+      this.camera.rotation.set(this.controls.pitch + this.recoilVis.x + this.shake.x, this.controls.yaw + this.recoilVis.y + this.shake.y, this.roll + this.kick.roll * 0.04);
     } else {
       // spectate: follow someone alive from behind
       let target = remotes.get(this.spectate);
@@ -557,11 +678,15 @@ export class Game {
     const v = this.viewmodel, pivot = v.userData.pivot as THREE.Group;
     const decay = (rate: number) => Math.exp(-dt * rate);
 
-    // recoil spring: an impulse that settles quickly
+    // recoil springs: impulses from each shot, underdamped so the gun slams back and settles
     const k = this.kick;
-    const aimDamp = 1 - aimE * 0.5;
-    k.back += k.vel * 0.04 * aimDamp; k.up += k.vel * 0.1 * (def.handling.recoil / 4 + 0.4) * aimDamp; k.vel = 0;
-    k.back *= decay(16); k.up *= decay(12); k.roll *= decay(10);
+    substep(dt, (h) => {
+      [k.z, k.vz] = spring(k.z, k.vz, 420, 26, h);
+      [k.rx, k.vrx] = spring(k.rx, k.vrx, 360, 24, h);
+      [k.y, k.vy] = spring(k.y, k.vy, 380, 28, h);
+      [k.roll, k.vroll] = spring(k.roll, k.vroll, 260, 20, h);
+    });
+    const aimDamp = 1 - aimE * 0.45;
 
     // bob and sway
     const grounded = this.body.onGround && this.body.slideT <= 0;
@@ -586,15 +711,17 @@ export class Game {
     const tx = lerp(hip[0], ads[0], aimE) + Math.sin(this.bob) * 0.011 * bobA + this.swayPos.x * swayAmt - this.lastStrafe * 0.006 * (1 - aimE);
     const ty = lerp(hip[1], ads[1], aimE) - Math.abs(Math.cos(this.bob)) * 0.01 * bobA - this.swayPos.y * swayAmt - this.landKick * 0.035 * (1 - aimE)
       - air * 0.012 - reloadCurve * 0.09 - eqE * 0.3 + (sliding ? -0.015 : 0);
-    const tz = lerp(hip[2], ads[2], aimE) + k.back;
+    const tz = lerp(hip[2], ads[2], aimE);
     const follow = 1 - decay(22);
     v.position.set(lerp(v.position.x, tx, follow), lerp(v.position.y, ty, follow), lerp(v.position.z, tz, follow));
     v.rotation.set(
       lerp(0.02, 0, aimE) + reloadCurve * 0.5 - eqE * 0.9 + this.swayPos.y * 2 * swayAmt,
       lerp(0.1, 0, aimE) + this.swayPos.x * 2 * swayAmt,
-      lerp(-0.03, 0, aimE) + (sliding ? 0.22 * (1 - aimE) : 0) - this.lastStrafe * 0.03 * (1 - aimE) + reloadCurve * 0.35 + k.roll,
+      lerp(-0.03, 0, aimE) + (sliding ? 0.22 * (1 - aimE) : 0) - this.lastStrafe * 0.03 * (1 - aimE) + reloadCurve * 0.35,
     );
-    pivot.rotation.x = k.up;
+    // recoil goes on the inner pivot, unsmoothed, so the kick lands on the same frame as the shot
+    pivot.position.set(0, k.y * 0.5 * aimDamp, k.z * 0.4 * aimDamp);
+    pivot.rotation.set(k.rx * 0.15 * aimDamp, 0, k.roll * 0.25 * aimDamp);
 
     if (this.vmFlash.visible) {
       this.vmFlash.userData.t -= dt;
@@ -642,7 +769,7 @@ export class Game {
         const flash = this.makeFlash(0.16);
         flash.visible = false;
         this.scene.add(rig.root);
-        r = { rig, gunId: null, gun: null, phase: 0, color, hat, flash, stepAcc: 0, lastPos: new THREE.Vector3(s.x, s.y, s.z) };
+        r = { rig, gunId: null, gun: null, phase: 0, color, hat, flash, stepAcc: 0, lastPos: new THREE.Vector3(s.x, s.y, s.z), hitT: 0, flinch: 0 };
         this.remotes.set(id, r);
       }
       const { rig } = r;
@@ -689,6 +816,12 @@ export class Game {
       p.armL.rotation.set(1.2 + s.pitch, 0, 0.5);
       rig.gunMount.rotation.x = s.pitch;
       if (r.flash.visible) { r.flash.userData.t -= dt; if (r.flash.userData.t <= 0) r.flash.visible = false; }
+      // hit reaction: a white flash and a jolt backwards
+      r.hitT = Math.max(0, r.hitT - dt * 9);
+      r.flinch *= Math.exp(-dt * 10);
+      rig.bodyMat.emissive.setRGB(r.hitT * 0.9, r.hitT * 0.9, r.hitT * 0.9);
+      p.root.rotation.x -= r.flinch * 0.35;
+      p.head.rotation.x -= r.flinch * 0.5;
     }
     for (const [id, r] of this.remotes) if (!snaps.has(id)) { this.scene.remove(r.rig.root); this.remotes.delete(id); }
   }
@@ -744,6 +877,13 @@ export class Game {
   }
 
   private updateFx(dt: number) {
+    for (let i = this.vmParticles.length - 1; i >= 0; i--) {
+      const p = this.vmParticles[i];
+      p.life -= dt; p.vel.y -= p.gravity * dt;
+      p.mesh.position.addScaledVector(p.vel, dt);
+      p.mesh.rotation.x += dt * 22; p.mesh.rotation.y += dt * 9;
+      if (p.life <= 0) { this.vmScene.remove(p.mesh); this.vmParticles.splice(i, 1); }
+    }
     for (let i = this.streaks.length - 1; i >= 0; i--) {
       const s = this.streaks[i];
       s.travelled += s.speed * dt;
@@ -784,7 +924,8 @@ export class Game {
     let spread = 0;
     if (def) {
       const fake = emptyInput(); fake.alt = aimE > 0.5;
-      spread = def.fire.spread * spreadMult(def, fake, this.body.onGround) + Math.min(1, speed / MOVE.sprintSpeed) * 0.6 + this.bloom * 2.5;
+      spread = shotSpread(def, fake, this.body, this.held?.shots ?? 0) + this.bloom * 0.4;
+      void speed;
     }
     this.hud.update({
       hp: this.alive ? this.hp : 0,

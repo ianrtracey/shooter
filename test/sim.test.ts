@@ -71,3 +71,34 @@ describe('content', () => {
     for (const w of WEAPONS) expect(() => w.model(noop)).not.toThrow();
   });
 });
+
+describe('gunplay', async () => {
+  const { newHeld, stepWeapon, shotSpread } = await import('../src/shared/combat');
+  const { WEAPON_BY_ID } = await import('../src/shared/content/weapons');
+  const rattler = WEAPON_BY_ID['rattler'];
+
+  it('spraying climbs, then aim recovers once you let go', () => {
+    const h = newHeld(rattler);
+    const fire = { ...emptyInput(), fire: true };
+    let shots = 0;
+    for (let i = 0; i < 60 && h.mag > 0; i++) if (stepWeapon(h, fire, rattler, DT).fired) shots++;
+    expect(shots).toBeGreaterThan(8);
+    expect(h.rp).toBeGreaterThan(0.05); // several degrees of climb
+    for (let i = 0; i < 90; i++) stepWeapon(h, emptyInput(), rattler, DT);
+    expect(Math.abs(h.rp) + Math.abs(h.ry)).toBeLessThan(0.002);
+    expect(h.shots).toBe(0);
+  });
+
+  it('the spray pattern is the same every time', () => {
+    const a = newHeld(rattler), b = newHeld(rattler), fire = { ...emptyInput(), fire: true };
+    for (let i = 0; i < 40; i++) { stepWeapon(a, fire, rattler, DT); stepWeapon(b, fire, rattler, DT); }
+    expect(a.rp).toBe(b.rp); expect(a.ry).toBe(b.ry);
+  });
+
+  it('first shot standing still is accurate; running is not', () => {
+    const still = { vx: 0, vz: 0, onGround: true, crouched: false };
+    const running = { vx: MOVE.runSpeed, vz: 0, onGround: true, crouched: false };
+    expect(shotSpread(rattler, emptyInput(), still, 0)).toBeLessThan(0.3);
+    expect(shotSpread(rattler, emptyInput(), running, 0)).toBeGreaterThan(2.5);
+  });
+});
