@@ -102,7 +102,8 @@ export function buildArena(map: GameMap, scene: THREE.Scene): Arena {
     const [kind, seed, roughness, metalness] = KIND[k];
     const set = makeTextureSet(kind, color[k], seed, k === 'floor' ? 0.8 : 1);
     sets.push(set);
-    const m = new THREE.MeshStandardMaterial({ map: set.map, normalMap: set.normalMap, roughnessMap: set.roughnessMap, roughness, metalness, normalScale: new THREE.Vector2(1, 1) });
+    const detail = gfx.detailMaps ? { normalMap: set.normalMap, roughnessMap: set.roughnessMap } : {};
+    const m = new THREE.MeshStandardMaterial({ map: set.map, ...detail, roughness, metalness });
     applyAO(m, ao);
     mats[k] = m;
   }
@@ -127,7 +128,8 @@ export function buildArena(map: GameMap, scene: THREE.Scene): Arena {
   scene.background = null;
   scene.fog = new THREE.FogExp2(mood.fog, mood.fogDensity);
   let envRT: THREE.WebGLRenderTarget | null = null;
-  if (gfx.renderer) {
+  scene.environment = null;
+  if (gfx.renderer && gfx.ibl) {
     const envScene = new THREE.Scene();
     envScene.add(new THREE.Mesh(sky.geometry, sky.material));
     const ground = new THREE.Mesh(new THREE.CircleGeometry(250, 32), new THREE.MeshBasicMaterial({ color: new THREE.Color(P.floor).multiplyScalar(mood.ambient[1] * 0.35), side: THREE.DoubleSide }));
@@ -140,7 +142,7 @@ export function buildArena(map: GameMap, scene: THREE.Scene): Arena {
     scene.environment = envRT.texture;
     scene.environmentIntensity = mood.envIntensity ?? 0.7;
   }
-  group.add(new THREE.HemisphereLight(mood.ambient[0], new THREE.Color(P.floor).multiplyScalar(0.5), mood.ambient[1]));
+  group.add(new THREE.HemisphereLight(mood.ambient[0], new THREE.Color(P.floor).multiplyScalar(0.5), mood.ambient[1] * (envRT ? 1 : 1.0 + (mood.envIntensity ?? 0.7) * 1.4)));
   const sun = new THREE.DirectionalLight(mood.sun[0], mood.sun[1]);
   sun.position.set(...mood.sun[2]).normalize().multiplyScalar(60);
   sun.castShadow = true;

@@ -8,7 +8,7 @@
  * Quality 'high': full res (DPR up to 2), 6 bloom levels, 2048 filtered shadows.
  * Quality 'balanced': DPR 1, 5 bloom levels.
  * Quality 'mobile' (default on phones): 2x MSAA, 1024 shadows, 4 bloom levels at
- * quarter res, and the render resolution scales every second to hold the frame rate.
+ * quarter res, no sky reflections or surface normal maps, and the render resolution scales every second to hold the frame rate.
  * Quality 'retro': 405 lines, nearest upscaling and a light ordered dither, no bloom.
  */
 import * as THREE from 'three';
@@ -17,7 +17,7 @@ import { texOptions } from './textures';
 export type Quality = 'high' | 'balanced' | 'mobile' | 'retro';
 
 /** Per-quality knobs other render code reads (the arena builds its sun shadow and lamps from this). */
-export const gfx = { shadowSize: 2048, lamps: true, renderer: null as THREE.WebGLRenderer | null };
+export const gfx = { shadowSize: 2048, lamps: true, ibl: true, detailMaps: true, renderer: null as THREE.WebGLRenderer | null };
 
 const VERT = 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }';
 
@@ -146,6 +146,8 @@ export class RetroRenderer {
     this.renderer.shadowMap.type = q === 'retro' ? THREE.BasicShadowMap : THREE.PCFShadowMap;
     gfx.shadowSize = q === 'mobile' ? 1024 : 2048;
     gfx.lamps = q !== 'mobile';
+    // phones skip sky reflections and surface normal maps: the two biggest per-pixel costs
+    gfx.ibl = gfx.detailMaps = q === 'high' || q === 'balanced';
     texOptions.anisotropy = Math.min(q === 'mobile' ? 4 : 8, this.renderer.capabilities.getMaxAnisotropy());
     this.scale = 1;
     if (this.width) this.resize(this.width, this.height);
