@@ -62,6 +62,9 @@ Gun feel works like a tactical shooter: `fire.spread` is the first-shot cone sta
 at full run speed, `sprayBloom` grows it per consecutive shot. `handling.recoil` / `recoilYaw` / `recoilClimb` shape a
 fixed, learnable spray pattern (it climbs, then sways); the bullets follow it and it returns at `recover` degrees/second
 once you stop firing. `kick` scales the cosmetic screen and viewmodel punch.
+`ammo.style` picks the reload: `mag` (faster tactical reload, slower `emptyReload`), `shells` (one at a time, firing
+interrupts) or `cell`. Tag model shapes with `part: 'mag'` or `part: 'slide'` and the viewmodel animates them
+(mag swap on reload; slide, bolt or pump cycling on each shot).
 `hooks.onFire` / `hooks.onHit` add custom behavior (the Scattercan uses them for knockback).
 
 **A new map style:** add a recipe in `content/recipes/` that returns a height grid (and optional pillars). The generator adds
