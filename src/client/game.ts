@@ -20,7 +20,7 @@ import type { GameEvent, MatchSnap, PlayerSnap, RosterEntry, ServerMsg } from '.
 import type { WeaponDef, HookCtx } from '../shared/content/weapon';
 import { RetroRenderer } from './render/retro';
 import { buildArena, type Arena } from './render/arena';
-import { buildCharacter, buildGun, resolveMat, type CharacterRig } from './render/models';
+import { buildCharacter, buildGun, buildViewHand, resolveMat, type CharacterRig } from './render/models';
 import { Controls, settings, isTouch } from './input';
 import { TouchControls } from './touch';
 import { initAudio, play, gunshot, impact, whiz, shells, footstep, mechanism, updateLoops, type Surface, type Gait, type MechSound } from './audio';
@@ -503,7 +503,7 @@ export class Game {
     TWIST_BY_ID[this.map.twist]?.apply(this.params);
     this.arena = buildArena(this.map, this.scene);
     const mood = this.arena.mood;
-    this.retro.setMood(mood.grade, mood.exposure);
+    this.retro.setMood(mood.grade, mood.exposure, mood.look);
     this.vmLight.color.setHex(mood.viewLight[0]);
     this.vmLight.intensity = mood.viewLight[1] * 1.2;
     this.vmHemi.color.setHex(mood.ambient[0]);
@@ -669,6 +669,7 @@ export class Game {
     this.retro.setFlash(0.75, 0.04, 0.03, this.hurtFlash * 0.55);
     const scoped = !!def?.handling.zoomFov && aimE > 0.85;
     updateLoops(dt, { speed, air: !this.body.onGround, sliding, hp: this.hp, alive: this.alive, night: this.map?.mood === 'sodium-night' });
+    if (this.arena) (this.arena.sky.material as THREE.ShaderMaterial).uniforms.time.value = t / 1000;
     this.retro.adapt(dt);
     this.retro.render(this.scene, this.camera, this.alive && !scoped ? this.vmScene : undefined, this.vmCam);
     this.updateHud(def, aimE, scoped, speed);
@@ -861,12 +862,8 @@ export class Game {
   }
 
   private addHands(gun: THREE.Group, def: WeaponDef) {
-    const glove = resolveMat({ color: 0x1c1f25 }), sleeve = new THREE.MeshStandardMaterial({ color: this.myColor(), roughness: 0.8 });
     const hand = (f: number, u: number, x: number, ang: [number, number, number]) => {
-      const h = new THREE.Group(); h.position.set(x, u, -f); h.rotation.set(...ang); gun.add(h);
-      const a = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.046, 0.42, 10), sleeve); a.position.y = -0.25; h.add(a);
-      const c = new THREE.Mesh(new THREE.CylinderGeometry(0.037, 0.037, 0.045, 10), resolveMat({ color: 0xd9d4c4 })); c.position.y = -0.06; h.add(c);
-      const p = new THREE.Mesh(new THREE.SphereGeometry(0.037, 10, 8), glove); p.scale.set(1, 1.15, 0.85); h.add(p);
+      const h = buildViewHand(this.myColor()); h.position.set(x, u, -f); h.rotation.set(...ang); gun.add(h);
       return h;
     };
     hand(-0.022, -0.055, 0.004, [-0.75, 0, -0.25]);
