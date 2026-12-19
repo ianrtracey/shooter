@@ -294,7 +294,7 @@ export class Game {
 
   private localFire(def: WeaponDef, inp: Input, shot: ShotInfo) {
     const left = this.held?.mag ?? 0, lowAt = Math.max(2, Math.ceil(def.ammo.mag * 0.2));
-    gunshot(def.sfx, 0, 0, def.ammo.mag > 3 && left < lowAt ? 1 - left / lowAt : 0);
+    gunshot(def, 0, 0, def.ammo.mag > 3 && left < lowAt ? 1 - left / lowAt : 0);
     this.cycleT = 0;
     this.pumpPending = def.ammo.style === 'shells';
     // the real recoil lives in the shared sim (held.rp / held.ry, bullets follow it); this is the cosmetic punch on top
@@ -435,7 +435,7 @@ export class Game {
     if (e.e === 'shot' && e.by !== me) {
       const def = WEAPON_BY_ID[e.w];
       const sp = this.spatial(e.by);
-      if (def) gunshot(def.sfx, sp.dist, sp.pan);
+      if (def) gunshot(def, sp.dist, sp.pan);
       const r = this.remotes.get(e.by);
       let o = new THREE.Vector3(e.o[0], e.o[1] - 0.15, e.o[2]);
       if (r?.gun) { r.gun.updateMatrixWorld(true); o = r.gun.localToWorld(new THREE.Vector3(0, 0.05, -(r.gun.userData.tip as number))); }

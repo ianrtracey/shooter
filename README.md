@@ -62,6 +62,8 @@ Gun feel works like a tactical shooter: `fire.spread` is the first-shot cone sta
 at full run speed, `sprayBloom` grows it per consecutive shot. `handling.recoil` / `recoilYaw` / `recoilClimb` shape a
 fixed, learnable spray pattern (it climbs, then sways); the bullets follow it and it returns at `recover` degrees/second
 once you stop firing. `kick` scales the cosmetic screen and viewmodel punch.
+Gunshots are real recordings (CC0, see `public/sfx/guns/SOURCE.txt`): put `<weapon-id>-1.mp3` .. `-N.mp3` in
+`public/sfx/guns/` and set `sfx.samples: N`; the synth recipe in `sfx` is the fallback and adds the sub thump.
 `ammo.style` picks the reload: `mag` (faster tactical reload, slower `emptyReload`), `shells` (one at a time, firing
 interrupts) or `cell`. Tag model shapes with `part: 'mag'` or `part: 'slide'` and the viewmodel animates them
 (mag swap on reload; slide, bolt or pump cycling on each shot).

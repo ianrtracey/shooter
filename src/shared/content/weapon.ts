@@ -64,6 +64,9 @@ const schema = z.object({
     tail: z.number().min(0).max(1).default(0.4), // amount of echo
     mech: z.number().min(0).max(1).default(0.3), // mechanical click layer
     zap: z.number().min(0).max(1).default(0), // sci-fi laser layer
+    // recorded shots: public/sfx/guns/<id>-1.mp3 .. <id>-N.mp3 (N = samples). 0 = fully synthesized.
+    samples: z.number().int().min(0).max(16).default(0),
+    sampleGain: z.number().min(0).max(4).default(1),
   }),
   view: z.object({
     pos: z.tuple([z.number(), z.number(), z.number()]), // hip position of the viewmodel

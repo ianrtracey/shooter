@@ -5,6 +5,7 @@
  * Guns describe their sound with a few numbers (see WeaponDef.sfx).
  */
 import type { WeaponDef } from '../shared/content/weapon';
+import { WEAPONS } from '../shared/content/weapons';
 
 let ctx: AudioContext | null = null;
 let master: GainNode;
@@ -47,6 +48,51 @@ export function initAudio() {
   noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
   const nd = noise.getChannelData(0);
   for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+  loadSamples();
+}
+
+// ------------------------------------------------------------------ recorded gunshots
+
+/**
+ * Real gunshot recordings (The Free Firearm Sound Library, CC0), a few variants per gun,
+ * picked at random with a small pitch change so repeated shots never sound identical.
+ */
+const samples = new Map<string, AudioBuffer[]>();
+const lastPick = new Map<string, number>();
+
+function loadSamples() {
+  for (const w of WEAPONS) {
+    for (let i = 1; i <= w.sfx.samples; i++) {
+      fetch(`/sfx/guns/${w.id}-${i}.mp3`)
+        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.statusText))))
+        .then((b) => ctx!.decodeAudioData(b))
+        .then((buf) => { const list = samples.get(w.id) ?? []; list.push(trimLead(buf)); samples.set(w.id, list); })
+        .catch(() => {}); // missing file: that gun falls back to the synth
+    }
+  }
+}
+
+/** Cut decoder padding / silence before the shot so it lands on the same frame as the muzzle flash. */
+function trimLead(buf: AudioBuffer): AudioBuffer {
+  const ch = buf.getChannelData(0);
+  let peak = 0;
+  for (let i = 0; i < Math.min(ch.length, buf.sampleRate * 0.2); i++) peak = Math.max(peak, Math.abs(ch[i]));
+  let start = 0;
+  while (start < ch.length && Math.abs(ch[start]) < peak * 0.05) start++;
+  start = Math.max(0, start - Math.floor(buf.sampleRate * 0.001));
+  if (start < 8) return buf;
+  const out = ctx!.createBuffer(buf.numberOfChannels, buf.length - start, buf.sampleRate);
+  for (let c = 0; c < buf.numberOfChannels; c++) out.copyToChannel(buf.getChannelData(c).subarray(start), c);
+  return out;
+}
+
+function pickSample(id: string): AudioBuffer | null {
+  const list = samples.get(id);
+  if (!list?.length) return null;
+  let i = Math.floor(Math.random() * list.length);
+  if (list.length > 1 && i === lastPick.get(id)) i = (i + 1) % list.length;
+  lastPick.set(id, i);
+  return list[i];
 }
 export function setVolume(v: number) { volume = v; if (ctx) master.gain.value = v; }
 
@@ -95,8 +141,11 @@ function tone(dest: AudioNode, t0: number, type: OscillatorType, f0: number, f1:
  * thump, all saturated together; then mechanism clicks, a slapback echo and
  * the room reverb. Far away shots lose the top end and the transient.
  */
-export function gunshot(s: WeaponDef['sfx'], dist = 0, pan = 0, lowAmmo = 0) {
+export function gunshot(def: WeaponDef, dist = 0, pan = 0, lowAmmo = 0) {
   if (!ctx) return;
+  const buf = pickSample(def.id);
+  if (buf) return recordedShot(def, buf, dist, pan, lowAmmo);
+  const s = def.sfx;
   const c = ctx, t = c.currentTime, v = s.volume, d = out(dist, pan, s.tail, 0.85);
   const near = Math.max(0, 1 - dist / 30);
   const jitter = 0.95 + Math.random() * 0.1;
@@ -128,6 +177,35 @@ export function gunshot(s: WeaponDef['sfx'], dist = 0, pan = 0, lowAmmo = 0) {
   if (s.zap > 0) {
     tone(d, t, 'sawtooth', 2400, 160, 0.32, 0.18 * s.zap * v, 0.004, 0.4);
     tone(d, t, 'sine', 900, 1800, 0.25, 0.25 * s.zap * v, 0.01, 0.35);
+  }
+}
+
+/**
+ * A recorded shot, sweetened: the recording carries the crack and the blast, a sub
+ * layer adds the chest thump a microphone misses, plus the gun's mechanism up close,
+ * a slapback echo and the room. Far shots get darker, wetter and arrive a bit later.
+ */
+function recordedShot(def: WeaponDef, buf: AudioBuffer, dist: number, pan: number, lowAmmo: number) {
+  const c = ctx!, s = def.sfx, v = s.volume;
+  const t = c.currentTime + Math.min(0.12, dist / 343); // speed of sound
+  const d = out(dist, pan, s.tail * 0.7, 1);
+  const src = c.createBufferSource(); src.buffer = buf;
+  src.playbackRate.value = 0.95 + Math.random() * 0.09;
+  const g = c.createGain(); g.gain.value = s.sampleGain * v * 1.6;
+  // a touch of saturation glues the recording and the sub together and makes it loud
+  const sh = c.createWaveShaper(); sh.curve = clipCurve;
+  src.connect(g).connect(sh).connect(d);
+  src.start(t);
+  if (dist < 25) tone(d, t, 'sine', s.thump * 1.6, s.thump * 0.45, 0.08, 0.7 * v * (1 - dist / 25), 0.002, Math.min(0.3, s.decay));
+  const sl = c.createGain(); sl.gain.value = (0.4 + s.tail) * v * (dist > 0 ? 1.4 : 1);
+  d.connect(sl).connect(slap);
+  if (s.mech > 0 && dist < 15) {
+    noiseBurst(d, t + 0.05 + Math.random() * 0.01, 'bandpass', 2800, 2300, 9, 0.22 * s.mech * v, 0.0005, 0.03);
+  }
+  if (lowAmmo > 0 && dist === 0) tone(d, t + 0.01, 'sine', 3800 + lowAmmo * 900, 3700, 0.05, 0.12 * lowAmmo, 0.0005, 0.09);
+  if (s.zap > 0) {
+    tone(d, t, 'sawtooth', 2400, 160, 0.32, 0.15 * s.zap * v, 0.004, 0.4);
+    tone(d, t, 'sine', 900, 1800, 0.25, 0.2 * s.zap * v, 0.01, 0.35);
   }
 }
 

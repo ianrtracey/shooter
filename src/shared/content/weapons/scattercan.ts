@@ -11,7 +11,7 @@ export default defineWeapon({
   ammo: { mag: 2, reserve: 10, reload: 0.55, style: 'shells' },
   handling: { moveSpeedMult: 0.97, recoil: 4.5, recoilYaw: 1, recoilClimb: 2, recover: 16, kick: 2, adsSpread: 0.6, adsZoom: 1.15, equip: 0.45 },
   spawn: { weight: 1, rarity: 'common' },
-  sfx: { volume: 1.25, thump: 62, crack: 2300, decay: 0.42, tail: 0.6, mech: 0.35 },
+  sfx: { volume: 1.25, thump: 62, crack: 2300, decay: 0.42, tail: 0.6, mech: 0.35, samples: 4, sampleGain: 1.4 },
   view: { pos: [0.15, -0.17, -0.42], ads: [0, -0.082, -0.3], tip: 0.53, twoHanded: true },
   hooks: {
     onHit(ctx, _shooter, target, dir) { ctx.knockback(target, dir, 1.2); },

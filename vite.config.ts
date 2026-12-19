@@ -2,7 +2,7 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   root: 'src/client',
-  publicDir: false,
+  publicDir: '../../public', // static assets such as recorded sounds (public/sfx)
   build: { outDir: '../../dist/client', emptyOutDir: true },
   server: {
     port: 5173,

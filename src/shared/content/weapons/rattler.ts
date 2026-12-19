@@ -11,7 +11,7 @@ export default defineWeapon({
   ammo: { mag: 24, reserve: 72, reload: 1.85, emptyReload: 2.35 },
   handling: { moveSpeedMult: 1, recoil: 0.7, recoilYaw: 0.5, recoilClimb: 9, recover: 18, adsSpread: 0.3, adsZoom: 1.3, equip: 0.4 },
   spawn: { weight: 1.1, rarity: 'common' },
-  sfx: { volume: 0.8, thump: 105, crack: 3400, decay: 0.15, tail: 0.45, mech: 0.3 },
+  sfx: { volume: 0.8, thump: 105, crack: 3400, decay: 0.15, tail: 0.45, mech: 0.3, samples: 4, sampleGain: 1.2 },
   view: { pos: [0.15, -0.165, -0.42], ads: [0, -0.104, -0.3], tip: 0.44, twoHanded: true, support: 0.2 },
   model(k) {
     // receiver

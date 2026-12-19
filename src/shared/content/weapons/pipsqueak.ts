@@ -11,7 +11,7 @@ export default defineWeapon({
   ammo: { mag: 9, reserve: 27, reload: 1.1, emptyReload: 1.4 },
   handling: { moveSpeedMult: 1.05, recoil: 1.4, recoilYaw: 0.35, recoilClimb: 4, recover: 22, kick: 1.1, adsZoom: 1.2, equip: 0.25 },
   spawn: { weight: 1.2, rarity: 'common' },
-  sfx: { volume: 0.85, thump: 135, crack: 4000, decay: 0.17, tail: 0.45, mech: 0.5 },
+  sfx: { volume: 0.85, thump: 135, crack: 4000, decay: 0.17, tail: 0.45, mech: 0.5, samples: 5, sampleGain: 1.3 },
   view: { pos: [0.17, -0.15, -0.5], ads: [0, -0.07, -0.44], tip: 0.182, twoHanded: false },
   model(k) {
     k.profile([[-0.04, 0.02], [0.155, 0.02], [0.155, -0.002], [0.05, -0.008], [0.03, -0.012], [0.0, -0.118], ['q', -0.02, -0.13, -0.052, -0.124], [-0.046, -0.03], ['q', -0.05, 0.0, -0.07, 0.012], [-0.066, 0.02]], 0.03, 'dark');

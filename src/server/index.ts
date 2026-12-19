@@ -13,7 +13,7 @@ import { DT, SNAP_RATE, TICK_RATE } from '../shared/types';
 
 const PORT = Number(process.env.PORT || 8787);
 const STATIC = fileURLToPath(new URL('../../dist/client', import.meta.url));
-const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon' };
+const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav' };
 
 const rooms = new Map<string, Room>();
 

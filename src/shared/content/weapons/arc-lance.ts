@@ -13,7 +13,7 @@ export default defineWeapon({
   handling: { moveSpeedMult: 0.92, zoomFov: 32, recoil: 3.5, recoilYaw: 0.4, recoilClimb: 1, recover: 10, kick: 1.8, adsSpread: 0.15, airSpread: 1, equip: 0.55 },
   spawn: { weight: 1, rarity: 'power' },
   tracer: 0x35f0e0,
-  sfx: { volume: 1, thump: 85, crack: 7000, decay: 0.55, tail: 0.75, mech: 0.15, zap: 1 },
+  sfx: { volume: 1, thump: 85, crack: 7000, decay: 0.55, tail: 0.75, mech: 0.15, zap: 0.6, samples: 3, sampleGain: 1.2 },
   view: { pos: [0.15, -0.17, -0.42], ads: [0, -0.128, -0.26], tip: 0.84, twoHanded: true },
   hooks: {
     onHit(ctx, _s, target, dir) { ctx.knockback(target, dir, 6); },

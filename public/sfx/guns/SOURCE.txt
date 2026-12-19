@@ -1,0 +1,12 @@
+Gunshot recordings: The Free Firearm Sound Library (Prepared SFX Library),
+recorded by Ben Jaszczak, Brian Nelson, Kevin Heras and Matthew Nanney.
+License: CC0 (no rights reserved). https://opengameart.org/content/the-free-firearm-sound-library
+
+Each file is one shot sliced from the library, trimmed, faded and normalized:
+  pipsqueak-*   Walther PPQ, 1911
+  rattler-*     AK-47
+  scattercan-*  Mossberg, Nova
+  arc-lance-*   Tikka, Savage 10 .300 Blackout (layered with a synth zap in game)
+
+A new gun can ship recorded shots by dropping <weapon-id>-1.mp3 .. -N.mp3 here and
+setting sfx.samples: N in its weapon file.
