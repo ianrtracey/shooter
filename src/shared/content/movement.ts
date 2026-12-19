@@ -3,20 +3,21 @@
  * place (and live from the in-game tuning panel in dev builds).
  */
 export const MOVE = {
-  runSpeed: 7.5,
-  sprintSpeed: 10,
-  crouchSpeed: 3.5,
-  groundAccel: 12, // Quake-style: fraction of wish speed gained per second
-  friction: 6.5,
-  stopSpeed: 2,
+  runSpeed: 6.2, // default (no shift)
+  sprintSpeed: 9.6, // hold shift
+  crouchSpeed: 3.2,
+  groundAccel: 16, // Quake-style: fraction of wish speed gained per second
+  friction: 10,
+  stopSpeed: 3.5,
   airAccel: 14,
   airCap: 2.2, // air steering cap (m/s); higher = more air control
-  gravity: 20,
-  jumpHeight: 1.2,
+  gravity: 30,
+  jumpHeight: 1.15,
+  fallGravityMult: 1.3, // extra gravity on the way down, so jumps feel heavy instead of floaty
   coyoteTime: 0.12,
   jumpBuffer: 0.12,
-  slideMinSpeed: 6.0,
-  slideBoost: 3,
+  slideMinSpeed: 5.5,
+  slideBoost: 3.5,
   slideTime: 0.9,
   slideCooldown: 1.0,
   slideFriction: 0.6,

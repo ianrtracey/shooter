@@ -248,7 +248,7 @@ export class Game {
     const ev = stepBody(this.body, inp, this.world, moveParams(this.params, def, inp), DT);
     if (live) {
       if (ev.jumped) play('jump');
-      if (ev.landed) { play('land', 0, 0, ev.landed / 10); this.landKick = Math.min(1, ev.landed / 14); this.stepAcc = 0; }
+      if (ev.landed) { play('land', 0, 0, ev.landed / 10); this.landKick = Math.min(1, ev.landed / 18); this.stepAcc = 0; }
       if (ev.slid) play('slide');
       // smooth small step-ups so the camera glides instead of snapping
       const dy = this.body.y - y0;
@@ -582,7 +582,7 @@ export class Game {
     // FOV: smooth kick from speed and slides
     const speed = Math.hypot(this.body.vx, this.body.vz);
     const sliding = this.body.slideT > 0;
-    const kickTarget = Math.min(10, Math.max(0, speed - MOVE.runSpeed) * 2.2) + (sliding ? 5 : 0);
+    const kickTarget = Math.min(10, Math.max(0, speed - MOVE.runSpeed) * 1.8) + (sliding ? 5 : 0);
     this.fovKick = lerp(this.fovKick, kickTarget, 1 - decay(6));
     this.camera.fov = lerp(settings.fov + this.fovKick, zoomFov, aimE) - this.fovPunch * (1 - aimE * 0.6);
     this.camera.updateProjectionMatrix();

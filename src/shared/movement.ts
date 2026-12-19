@@ -69,7 +69,9 @@ export function stepBody(b: Body, inp: Input, world: World, p: SimParams, dt: nu
     ev.jumped = true;
   }
 
-  const wishSpeed = (b.crouched && !sliding ? MOVE.crouchSpeed : inp.sprint && inp.mz > 0 ? MOVE.sprintSpeed : MOVE.runSpeed) * p.speedMult * Math.min(1, ml);
+  // sprint works forward and sideways, not when backpedalling
+  const sprinting = inp.sprint && inp.mz >= 0 && ml > 0.1;
+  const wishSpeed = (b.crouched && !sliding ? MOVE.crouchSpeed : sprinting ? MOVE.sprintSpeed : MOVE.runSpeed) * p.speedMult * Math.min(1, ml);
 
   if (b.onGround && !jumpedNow) {
     // friction
@@ -86,7 +88,7 @@ export function stepBody(b: Body, inp: Input, world: World, p: SimParams, dt: nu
     airAccelerate(b, dx, dz, wishSpeed, dt);
   }
 
-  b.vy -= MOVE.gravity * p.gravityMult * dt;
+  b.vy -= MOVE.gravity * p.gravityMult * (b.vy < 0 ? MOVE.fallGravityMult : 1) * dt;
 
   // integrate with collision, one axis at a time
   const wasGround = b.onGround;

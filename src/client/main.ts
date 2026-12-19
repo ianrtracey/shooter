@@ -54,6 +54,11 @@ function lobby() {
   };
   go.onclick = start;
   nameEl.onkeydown = (e) => { if (e.key === 'Enter') start(); };
+  // For now: skip the lobby and drop straight into a match with the saved (or random default) name.
+  // Audio has to wait for the first click / tap / key, since browsers block it until then.
+  const unlock = () => { initAudio(); for (const ev of ['pointerdown', 'keydown', 'touchstart']) window.removeEventListener(ev, unlock, true); };
+  for (const ev of ['pointerdown', 'keydown', 'touchstart']) window.addEventListener(ev, unlock, true);
+  start();
 }
 
 function connect(code: string) {
