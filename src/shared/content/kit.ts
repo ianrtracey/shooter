@@ -33,6 +33,14 @@ export type Pivot = 'root' | 'torso' | 'head' | 'armL' | 'armR' | 'legL' | 'legR
 export interface CharacterKit {
   /** Box centered at (x, y, z) in the pivot's local space. */
   box(pivot: Pivot, w: number, h: number, d: number, mat: Mat, x: number, y: number, z: number, rot?: [number, number, number]): void;
+  /** Box with rounded edges (radius r). */
+  roundBox(pivot: Pivot, w: number, h: number, d: number, r: number, mat: Mat, x: number, y: number, z: number, rot?: [number, number, number]): void;
+  /** Vertical capsule (pill) of radius r and total length len, centered at (x, y, z). rot tilts it. */
+  capsule(pivot: Pivot, r: number, len: number, mat: Mat, x: number, y: number, z: number, rot?: [number, number, number]): void;
+  /** Sphere, optionally squashed per axis. */
+  sphere(pivot: Pivot, r: number, mat: Mat, x: number, y: number, z: number, scale?: [number, number, number]): void;
+  /** Vertical cylinder (radius top, radius bottom, height), centered at (x, y, z). */
+  cylinder(pivot: Pivot, rTop: number, rBottom: number, h: number, mat: Mat, x: number, y: number, z: number, rot?: [number, number, number], sides?: number): void;
   cone(pivot: Pivot, r: number, h: number, sides: number, mat: Mat, x: number, y: number, z: number, rotY?: number): void;
   /** Player's chosen color. */
   readonly body: Mat;
